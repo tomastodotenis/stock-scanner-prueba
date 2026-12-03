@@ -20,6 +20,8 @@ test('Menú por grupos: cada grupo muestra sus pestañas, lo de admin solo con P
       out.ventas = vis();
       document.querySelector('#grupoBar [data-g="deposito"]').click();
       out.deposito = vis();
+      document.querySelector('#grupoBar [data-g="deposito"]').click(); out.contraido = vis();
+      out.sigueEnPagina = document.querySelector('.tab.active').dataset.tab;
       switchTab('mensajes'); out.alAvisar = { grupo: document.querySelector('#grupoBar .activo').dataset.g, tabs: vis() };
       out.contador = (() => { const t = document.querySelector('.tab[data-tab="mensajes"]'); t.textContent = '💬 Mensajes (3)'; return null; })();
       // admin
@@ -36,6 +38,8 @@ test('Menú por grupos: cada grupo muestra sus pestañas, lo de admin solo con P
     assert.deepEqual(r.inicio, ['scanner']);
     assert.deepEqual(r.ventas, ['scanner', 'ventas', 'planilla', 'promos'], 'MeLi Sync es solo admin');
     assert.deepEqual(r.deposito, ['scanner', 'stock', 'mapa', 'traslados', 'solicitudes', 'sectores']);
+    assert.deepEqual(r.contraido, ['scanner'], 'tocar de nuevo el grupo abierto lo contrae');
+    assert.equal(r.sigueEnPagina, 'stock');
     assert.equal(r.alAvisar.grupo, 'comunicacion'); assert.deepEqual(r.alAvisar.tabs, ['scanner', 'mensajes', 'historial']);
     assert.equal(r.g2.length, 5);
     assert.deepEqual(r.adminTabs.filter(x => x !== 'scanner').sort(), ['alertas', 'empleados']);
