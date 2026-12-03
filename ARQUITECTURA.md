@@ -11,6 +11,7 @@ App web instalable (PWA) para Todo Tenis & Running. Datos en Firebase (Firestore
   - `planilla.js`: Planilla de búsqueda (importar ventas de MeLi, orden, impresión, juntado y descuento de stock). Prueba con `Planilla._test`.
   - `deposito.js`: Depósito (alta de productos, ingreso de mercadería, pendientes de publicar). En pruebas: `Deposito._test.exponer()`.
   - `operador.js`: aparato compartido (una cuenta, varias personas): cambio de persona con la llave o un botón; los movimientos salen a nombre de la persona activa.
+  - `menu.js`: menú por grupos (Depósito, Ventas, Comunicación, Análisis, Administración); el admin ve todo y define qué grupos ve cada aparato.
   - `salud.js`: panel de salud del sistema (solo admin).
   - `entorno.js`: entorno de prueba (otra base de datos, sin envíos a Mercado Libre).
 - `firebase-messaging-sw.js`: avisos con la app cerrada y número en el ícono.
