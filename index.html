@@ -442,7 +442,7 @@
     <div class="tab" data-tab="mensajes">💬 Mensajes</div>
     <div class="tab" data-tab="historial">📜 Historial</div>
     <div class="tab" data-tab="sectores">📍 Sectores</div>
-    <div class="tab" data-tab="planilla">📄 Planilla</div>
+    <div class="tab" data-tab="planilla">🛍️ Ventas MeLi</div>
     <div class="tab" data-tab="ranking">🏆 Ranking</div>
     <div class="tab" data-tab="promos">🏷️ Promos MeLi</div>
     <div class="tab" data-tab="import">⬆️ Importar</div>
@@ -766,22 +766,10 @@
       <div class="stabs">
         <div class="stab active" data-sub="saldo" onclick="switchSub('saldo')">📦 Saldo actual</div>
         <div class="stab" data-sub="movs" onclick="switchSub('movs')">📋 Movimientos</div>
-        <div class="stab" data-sub="ventas" id="stabVentas" onclick="switchSub('ventas')">🛒 Ventas MeLi</div>
       </div>
       <div id="sub-saldo" class="stbl">
         <div class="stbl-hdr stk"><span>Producto</span><span>Sector</span><span>Talle</span><span>Cant.</span><span>Código</span></div>
         <div id="stockList"><div class="empty"><div class="icon">📭</div><p>Sin datos.</p></div></div>
-      </div>
-      <div id="sub-ventas" style="display:none;" class="stbl">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;font-size:.74rem;color:var(--muted);border-bottom:1px solid var(--border);">
-          <span>Lo que se vendió en MeLi y se descontó de la app (últimos 3 días), con el sector donde estaba.</span>
-          <label style="display:flex;align-items:center;gap:5px;white-space:nowrap;"><input type="checkbox" id="vmVerPrep" onchange="vmRender()"> Ver preparados</label>
-        </div>
-        <div style="display:flex;gap:7px;padding:8px 12px;border-bottom:1px solid var(--border);">
-          <input type="search" id="vmBuscar" class="inp" placeholder="Buscar producto, SKU, código, sector o Nº de venta..." autocomplete="off" oninput="vmRender()" />
-          <button class="btn btn-ghost btn-sm" onclick="abrirScanRapido(vmBuscarCodigo)" title="Escanear">📷</button>
-        </div>
-        <div id="vmList"><div class="empty"><div class="icon">🛒</div><p>Sin ventas recientes.</p></div></div>
       </div>
       <div id="sub-movs" style="display:none;" class="stbl">
         <div id="movList"><div class="empty"><div class="icon">📋</div><p>Sin movimientos.</p></div></div>
@@ -1024,7 +1012,6 @@
       <button class="btn btn-ghost btn-sm" onclick="resetTraslado()" style="justify-content:center;">Cancelar</button>
     </div>
   </div>
-</div>
 
   <!-- ALERTAS PAGE -->
   <div class="page" id="page-alertas">
@@ -1194,6 +1181,11 @@
   <!-- PLANILLA DE BUSQUEDA PAGE -->
   <div class="page" id="page-planilla">
     <div style="padding:13px 15px;display:flex;flex-direction:column;gap:11px;">
+      <div class="stabs">
+        <div class="stab active" data-vsub="planilla" onclick="vmSub('planilla')">📄 Planilla</div>
+        <div class="stab" data-vsub="ventas" id="stabVentas" onclick="vmSub('ventas')">🛒 Para preparar</div>
+      </div>
+      <div id="vmsub-planilla" style="display:flex;flex-direction:column;gap:11px;">
 
       <!-- Header -->
       <div class="card" style="padding:11px 13px;">
@@ -1280,6 +1272,18 @@
       </div>
       <div class="stbl" id="planillaEmpty">
         <div class="empty"><div class="icon">📄</div><p>Subí un Excel de ventas de MeLi para empezar.</p></div>
+      </div>
+      </div>
+      <div id="sub-ventas" style="display:none;" class="stbl">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;font-size:.74rem;color:var(--muted);border-bottom:1px solid var(--border);">
+          <span>Lo que se vendió en MeLi y se descontó de la app (últimos 3 días), con el sector donde estaba.</span>
+          <label style="display:flex;align-items:center;gap:5px;white-space:nowrap;"><input type="checkbox" id="vmVerPrep" onchange="vmRender()"> Ver preparados</label>
+        </div>
+        <div style="display:flex;gap:7px;padding:8px 12px;border-bottom:1px solid var(--border);">
+          <input type="search" id="vmBuscar" class="inp" placeholder="Buscar producto, SKU, código, sector o Nº de venta..." autocomplete="off" oninput="vmRender()" />
+          <button class="btn btn-ghost btn-sm" onclick="abrirScanRapido(vmBuscarCodigo)" title="Escanear">📷</button>
+        </div>
+        <div id="vmList"><div class="empty"><div class="icon">🛒</div><p>Sin ventas recientes.</p></div></div>
       </div>
 
     </div>
@@ -1384,6 +1388,7 @@
     <div style="padding:13px 15px;display:flex;flex-direction:column;gap:11px;" id="depContent"></div>
   </div>
 
+</div><!-- fin appShell: todas las pantallas van adentro -->
 <!-- DEPOSITOS MODAL -->
 <div class="admin-modal" id="depModal">
   <div class="admin-card" style="max-width:380px;">
@@ -1570,7 +1575,7 @@ window.toggleTema=function(){
   aplicarTema(t);
 };
 aplicarTema(document.documentElement.getAttribute('data-theme')||'oscuro');
-const APP_BUILD = '2026120171';
+const APP_BUILD = '2026120172';
 async function checkForUpdate(){
   try{
     const res = await fetch(location.pathname + '?_v=' + Date.now(), { cache: 'no-store' });
@@ -2267,7 +2272,7 @@ window.switchTab=function(name){
   if(name==='traslados'){updateTrasladoSels();resetTraslado();}
   if(name==='promos')renderPromos();
   if(name==='ranking'){loadRanking();}
-  if(name==='planilla')renderPlanilla();
+  if(name==='planilla'){renderPlanilla();vmRender();}
   if(name==='auditoria')renderAuditoria();
   if(name==='meli')renderMeliTab();
   if(name==='deposito')renderDeposito();
@@ -2280,10 +2285,15 @@ function switchSub(name){
   document.querySelectorAll('.stab[data-sub]').forEach(t=>t.classList.toggle('active',t.dataset.sub===name));
   document.getElementById('sub-saldo').style.display=name==='saldo'?'':'none';
   document.getElementById('sub-movs').style.display=name==='movs'?'':'none';
-  const sv=document.getElementById('sub-ventas');if(sv)sv.style.display=name==='ventas'?'':'none';
   if(name==='movs')renderMovList();
-  if(name==='ventas')vmRender();
 }
+// Ventas MeLi: dos partes, la Planilla de búsqueda y lo vendido para preparar.
+window.vmSub=function(name){
+  document.querySelectorAll('.stab[data-vsub]').forEach(t=>t.classList.toggle('active',t.dataset.vsub===name));
+  const pl=document.getElementById('vmsub-planilla');if(pl)pl.style.display=name==='planilla'?'flex':'none';
+  const sv=document.getElementById('sub-ventas');if(sv)sv.style.display=name==='ventas'?'':'none';
+  if(name==='ventas')vmRender();
+};
 
 // ── IndexedDB (catálogo grande; localStorage tiene poco espacio) ──
 const IDB_NAME='ss_db', IDB_STORE='kv';
@@ -6891,10 +6901,10 @@ function vmFilas(){
 }
 function vmActualizarBadge(){
   const n=vmFilas().filter(f=>!f.prep).length;
-  const tab=document.querySelector('.tab[data-tab="stock"]');
-  if(tab)tab.textContent=n?`📋 Stock · 🛒${n}`:'📋 Stock';
+  const tab=document.querySelector('.tab[data-tab="planilla"]');
+  if(tab)tab.textContent=n?`🛍️ Ventas MeLi (${n})`:'🛍️ Ventas MeLi';
   const st=document.getElementById('stabVentas');
-  if(st)st.textContent=n?`🛒 Ventas MeLi (${n})`:'🛒 Ventas MeLi';
+  if(st)st.textContent=n?`🛒 Para preparar (${n})`:'🛒 Para preparar';
 }
 function vmFilaHtml(f){
   const it=f.it, fecha=new Date(f.t).toLocaleString('es-AR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
