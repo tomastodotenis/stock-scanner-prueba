@@ -42,7 +42,7 @@
     bar.addEventListener('click', e => {
       const b = e.target.closest('[data-g]'); if (!b) return;
       const g = GRUPOS.find(x => x.id === b.dataset.g); if (!g) return;
-      if (actual === g.id) { actual = null; aplicar(); return; } // tocar de nuevo el grupo abierto: se contrae el menú
+      if (actual === g.id) { actual = null; aplicar(); window.switchTab('scanner'); return; } // tocar de nuevo el grupo abierto: se contrae el menú y vuelve a Escanear
       const dest = (ultima[g.id] && tabOk(ultima[g.id])) ? ultima[g.id] : tabsVisiblesDe(g)[0];
       actual = g.id; aplicar(); if (dest) window.switchTab(dest);
     });
