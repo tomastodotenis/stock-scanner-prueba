@@ -4,10 +4,10 @@
 (function () {
   'use strict';
   const GRUPOS = [
-    { id: 'deposito', nom: '📦 Depósito', tabs: ['stock', 'mapa', 'traslados', 'solicitudes', 'sectores', 'deposito'] },
-    { id: 'ventas', nom: '🛒 Ventas', tabs: ['ventas', 'planilla', 'promos', 'meli'] },
+    { id: 'deposito', nom: '📦 Depósito', tabs: ['scanner', 'stock', 'mapa', 'traslados', 'solicitudes', 'sectores', 'deposito'] },
+    { id: 'ventas', nom: '🛒 Ventas', tabs: ['ventas', 'planilla', 'meli'] },
     { id: 'comunicacion', nom: '💬 Comunicación', tabs: ['mensajes', 'historial'] },
-    { id: 'analisis', nom: '📊 Análisis', tabs: ['ranking', 'auditoria', 'import'] },
+    { id: 'analisis', nom: '📊 Análisis', tabs: ['ranking', 'promos', 'auditoria', 'import'] },
     { id: 'admin', nom: '⚙️ Administración', tabs: ['empleados', 'alertas'] },
   ];
   const SOLO_ADMIN = ['empleados', 'alertas', 'auditoria', 'meli', 'deposito'];
@@ -23,8 +23,17 @@
   const tabsVisiblesDe = g => g.tabs.filter(tabOk);
   const gruposDisponibles = () => GRUPOS.filter(g => grupoOk(g) && tabsVisiblesDe(g).length);
 
-  // ¿Esta pestaña se puede abrir en este aparato? (Escanear siempre sí.)
+  // ¿Esta pestaña se puede abrir en este aparato? (Escanear va con Depósito, como las demás.)
   function puede(tab) { if (!H) return true; const g = grupoDe(tab); return !g || H.isAdmin() || grupoOk(g); }
+  // Primera pestaña que este aparato puede abrir (para cuando la actual no está habilitada).
+  function primeraDisponible() { const g = gruposDisponibles()[0]; return g ? tabsVisiblesDe(g)[0] : null; }
+  function tabActual() { const t = document.querySelector('.tab.active'); return t ? t.dataset.tab : null; }
+  // Si la pestaña que está abierta no corresponde a este aparato, pasa a la primera que sí; si corresponde, abre su grupo.
+  function asegurar() {
+    const t = tabActual();
+    if (t && !puede(t)) { const d = primeraDisponible(); if (d) { window.switchTab(d); return; } }
+    if (t) alCambiarTab(t); else aplicar();
+  }
 
   function estilo() {
     if (document.getElementById('menuEstilo')) return;
@@ -42,7 +51,7 @@
     bar.addEventListener('click', e => {
       const b = e.target.closest('[data-g]'); if (!b) return;
       const g = GRUPOS.find(x => x.id === b.dataset.g); if (!g) return;
-      if (actual === g.id) { actual = null; aplicar(); window.switchTab('scanner'); return; } // tocar de nuevo el grupo abierto: se contrae el menú y vuelve a Escanear
+      if (actual === g.id) { actual = null; aplicar(); return; } // tocar de nuevo el grupo abierto: se contrae el menú y se queda en la pantalla actual
       const dest = (ultima[g.id] && tabOk(ultima[g.id])) ? ultima[g.id] : tabsVisiblesDe(g)[0];
       actual = g.id; aplicar(); if (dest) window.switchTab(dest);
     });
@@ -71,6 +80,7 @@
       t.classList.toggle('tab-oculta', !!pertenece && !(g && g.tabs.includes(n)));
       t.style.order = pertenece ? String(pertenece.tabs.indexOf(n) + 1) : '0'; // dentro del grupo, en el orden definido arriba
     });
+    const barra = document.querySelector('.tabs'); if (barra) barra.style.display = g ? '' : 'none'; // sin grupo abierto no queda una barra vacía
     contadores();
   }
   // Cada vez que se cambia de pestaña (también por avisos, atajos, etc.), el grupo acompaña.
@@ -94,11 +104,12 @@
     modal.querySelector('#menuNo').onclick = () => modal.classList.remove('show');
     modal.querySelector('#menuOk').onclick = () => {
       const ids = [...modal.querySelectorAll('[data-gid]')].filter(c => c.checked).map(c => c.dataset.gid);
+      if (!ids.length) { H.toast('Marcá al menos un grupo', 'err'); return; }
       try { if (ids.length === GRUPOS.length - 1) localStorage.removeItem(K); else localStorage.setItem(K, JSON.stringify(ids)); } catch (e) {}
-      modal.classList.remove('show'); aplicar(); H.toast('Guardado: así se ve este aparato para los demás', 'ok');
+      modal.classList.remove('show'); asegurar(); H.toast('Guardado: así se ve este aparato para los demás', 'ok');
     };
     modal.classList.add('show');
   }
 
-  window.Menu = { iniciar(h) { H = h; aplicar(); }, aplicar, alCambiarTab, puede, configurar, _test: { GRUPOS, habilitados } };
+  window.Menu = { iniciar(h) { H = h; asegurar(); }, aplicar, asegurar, alCambiarTab, puede, configurar, _test: { GRUPOS, habilitados } };
 })();
