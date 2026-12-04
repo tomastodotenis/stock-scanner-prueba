@@ -754,6 +754,19 @@
         <option value="">Todos los sectores</option>
       </select>
       </div>
+      <div style="display:flex;gap:8px;">
+        <select id="genFilter" class="inp" style="flex:1;" onchange="filterGen=this.value;renderStock()">
+          <option value="">Todos los géneros</option>
+          <option value="hombre">👨 Hombre</option>
+          <option value="mujer">👩 Mujer</option>
+          <option value="unisex">🧑 Unisex</option>
+          <option value="ninos">🧒 Niños</option>
+          <option value="sin">❔ Sin género en el nombre</option>
+        </select>
+        <select id="talleFilter" class="inp" style="flex:1;" onchange="filterTalle=this.value;renderStock()">
+          <option value="">Todos los talles</option>
+        </select>
+      </div>
       <div id="pasChip" style="display:none;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;border-radius:8px;background:rgba(200,245,0,.1);border:1px solid var(--accent-line);font-size:.8rem;">
         <span id="pasChipTxt"></span>
         <button class="btn btn-ghost btn-sm" onclick="pasLimpiar(true)">✕ Quitar</button>
@@ -1570,7 +1583,7 @@ window.toggleTema=function(){
   aplicarTema(t);
 };
 aplicarTema(document.documentElement.getAttribute('data-theme')||'oscuro');
-const APP_BUILD = '2026120174';
+const APP_BUILD = '2026120175';
 async function checkForUpdate(){
   try{
     const res = await fetch(location.pathname + '?_v=' + Date.now(), { cache: 'no-store' });
@@ -1631,6 +1644,7 @@ let notFoundLog=[], modoScan='entrada', sectorActivo=null;
 let auditoria={activa:false,id:null,iniciadoPor:'',fechaInicio:'',snapshot:{},conteo:{},corregidos:{}};
 let unsubAuditoria=null, auditFilterEstado='';
 let filterSec='', filterDep='', searchQuery='', cameraActive=false;
+let filterGen='', filterTalle=''; // filtros de Stock: género (sale del nombre del producto) y talle
 let filterPas=''; // pasillo escaneado (ej. "1H-PA"): muestra los sectores cuyo nombre empieza con ese código
 let lastScan=null, lastScanTime=0, lastScanSeen=0;
 const CAM_DB=400;
@@ -2930,7 +2944,7 @@ async function resolverSinCatalogo(){
 // Control de cuentas: sin filtros, la suma de la lista debe ser igual a la suma del stock guardado.
 function controlCuentas(rendered){
   const el=document.getElementById('ctrlCuentas');
-  if(searchQuery||filterDep||filterSec||filterPas){if(el)el.remove();return;}
+  if(searchQuery||filterDep||filterSec||filterPas||filterGen||filterTalle){if(el)el.remove();return;} // con filtros la lista es parcial: no se compara con el total
   let db=0;Object.values(stockDB).forEach(d=>Object.values(d).forEach(q=>{if(q>0)db+=q;}));
   const lista=rendered.reduce((a,r)=>a+r.qty,0);
   const list=document.getElementById('stockList');
@@ -2940,9 +2954,45 @@ function controlCuentas(rendered){
     if(list){const d=document.createElement('div');d.id='ctrlCuentas';d.style.cssText='margin:8px 0;padding:8px 11px;border-radius:8px;background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.5);color:#ef4444;font-size:.78rem;';d.textContent='⚠️ Control de cuentas: la lista suma '+lista+' y la base '+db+'. Avisale a Tomi.';list.parentNode.insertBefore(d,list);}
   }
 }
+// Género a partir del nombre del producto (el catálogo de Odoo no lo trae como dato aparte).
+const GEN_PALABRAS={
+  hombre:['hombre','hombres','caballero','caballeros','masculino','men','mens','man'],
+  mujer:['mujer','mujeres','dama','damas','femenino','women','womens','woman','wmns'],
+  ninos:['kids','kid','nino','ninos','nina','ninas','junior','juniors','jr','infantil','infantiles','bebe','bebes','youth','gs','ps','td'],
+  unisex:['unisex'],
+};
+function generoDeNombre(nombre){
+  const pal=String(nombre||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').split(/[^a-z0-9]+/).filter(Boolean);
+  const tiene=g=>GEN_PALABRAS[g].some(w=>pal.includes(w));
+  if(tiene('unisex'))return 'unisex';
+  if(tiene('ninos'))return 'ninos';
+  const h=tiene('hombre'),m=tiene('mujer');
+  if(h&&m)return 'unisex';
+  return h?'hombre':m?'mujer':'sin';
+}
+const talleNorm=t=>String(t||'').trim().toUpperCase();
+function compararTalles(tA,tB){
+  const iA=TALLE_ORD.indexOf(talleNorm(tA)),iB=TALLE_ORD.indexOf(talleNorm(tB));
+  if(iA!==-1&&iB!==-1)return iA-iB;
+  const nA=parseFloat(String(tA).replace(',','.')),nB=parseFloat(String(tB).replace(',','.'));
+  if(!isNaN(nA)&&!isNaN(nB))return nA-nB;
+  if(!isNaN(nA))return -1; if(!isNaN(nB))return 1;
+  return String(tA).localeCompare(String(tB));
+}
+// Talles que hay en stock con los otros filtros puestos (el de talle no se aplica a sí mismo).
+function actualizarTalleFilter(talles){
+  const sel=document.getElementById('talleFilter');if(!sel)return;
+  if(filterTalle&&!talles.includes(filterTalle))talles.push(filterTalle);
+  talles.sort(compararTalles);
+  const firma=talles.join('|');
+  if(sel.dataset.firma===firma){sel.value=filterTalle;return;}
+  sel.dataset.firma=firma;
+  sel.innerHTML='<option value="">Todos los talles</option>'+talles.map(t=>{const e=String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));return `<option value="${e}">${e}</option>`;}).join('');
+  sel.value=filterTalle;
+}
 function renderStock(){
   const list=document.getElementById('stockList');
-  const seen=new Set(),rendered=[];
+  const seen=new Set(),rendered=[],tallesHay=new Set();
   const depToShow=filterDep||null;
   // Unión de todas las claves con stock>0 en algún depósito
   const allCans=new Set();
@@ -2966,8 +3016,13 @@ function renderStock(){
     }
     const txt=(entry.name+' '+entry.sku+' '+entry.talle+' '+(entry.barcode||'')).toLowerCase();
     if(searchQuery&&!txt.includes(searchQuery))return;
+    if(filterGen&&generoDeNombre(entry.name)!==filterGen)return;
+    const tn=talleNorm(entry.talle);
+    if(tn)tallesHay.add(tn);
+    if(filterTalle&&tn!==filterTalle)return;
     rendered.push({entry,qty:rqty,key:can,secId});
   });
+  actualizarTalleFilter([...tallesHay]);
   rendered.sort((a,b)=>{
     const n=a.entry.name.localeCompare(b.entry.name);if(n!==0)return n;
     const tA=a.entry.talle||'',tB=b.entry.talle||'';
