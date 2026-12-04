@@ -747,14 +747,6 @@
         <button class="btn btn-danger btn-sm" id="btnClear" onclick="requireAdmin(limpiarStock)">🗑 Limpiar</button>
       </div>
       <div style="display:flex;gap:8px;">
-        <select id="depFilter" class="inp" style="flex:1;" onchange="filterDep=this.value;filterSec='';pasLimpiar(false);updateSecSelects();renderStock()">
-          <option value="">Todos los depósitos</option>
-        </select>
-        <select id="secFilter" class="inp" style="flex:1;" onchange="filterSec=this.value;pasLimpiar(false);renderStock()">
-        <option value="">Todos los sectores</option>
-      </select>
-      </div>
-      <div style="display:flex;gap:8px;">
         <select id="genFilter" class="inp" style="flex:1;" onchange="filterGen=this.value;renderStock()">
           <option value="">Todos los géneros</option>
           <option value="hombre">👨 Hombre</option>
@@ -763,9 +755,8 @@
           <option value="ninos">🧒 Niños</option>
           <option value="sin">❔ Sin género en el nombre</option>
         </select>
-        <select id="talleFilter" class="inp" style="flex:1;" onchange="filterTalle=this.value;renderStock()">
-          <option value="">Todos los talles</option>
-        </select>
+        <input type="search" id="talleFilter" class="inp" style="flex:1;min-width:0;" placeholder="Talle (ej. 40)" inputmode="decimal" autocomplete="off" list="talleOpciones" oninput="filterTalle=talleNorm(this.value);renderStock()" />
+        <datalist id="talleOpciones"></datalist>
       </div>
       <div id="pasChip" style="display:none;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;border-radius:8px;background:rgba(200,245,0,.1);border:1px solid var(--accent-line);font-size:.8rem;">
         <span id="pasChipTxt"></span>
@@ -1583,7 +1574,7 @@ window.toggleTema=function(){
   aplicarTema(t);
 };
 aplicarTema(document.documentElement.getAttribute('data-theme')||'oscuro');
-const APP_BUILD = '2026120175';
+const APP_BUILD = '2026120176';
 async function checkForUpdate(){
   try{
     const res = await fetch(location.pathname + '?_v=' + Date.now(), { cache: 'no-store' });
@@ -2970,7 +2961,7 @@ function generoDeNombre(nombre){
   if(h&&m)return 'unisex';
   return h?'hombre':m?'mujer':'sin';
 }
-const talleNorm=t=>String(t||'').trim().toUpperCase();
+const talleNorm=t=>String(t||'').trim().toUpperCase().replace(',','.'); // 40,5 y 40.5 son el mismo talle
 function compararTalles(tA,tB){
   const iA=TALLE_ORD.indexOf(talleNorm(tA)),iB=TALLE_ORD.indexOf(talleNorm(tB));
   if(iA!==-1&&iB!==-1)return iA-iB;
@@ -2979,16 +2970,14 @@ function compararTalles(tA,tB){
   if(!isNaN(nA))return -1; if(!isNaN(nB))return 1;
   return String(tA).localeCompare(String(tB));
 }
-// Talles que hay en stock con los otros filtros puestos (el de talle no se aplica a sí mismo).
+// Sugerencias del campo Talle: los talles que hay en stock con los otros filtros puestos (el de talle no se aplica a sí mismo).
 function actualizarTalleFilter(talles){
-  const sel=document.getElementById('talleFilter');if(!sel)return;
-  if(filterTalle&&!talles.includes(filterTalle))talles.push(filterTalle);
+  const dl=document.getElementById('talleOpciones');if(!dl)return;
   talles.sort(compararTalles);
   const firma=talles.join('|');
-  if(sel.dataset.firma===firma){sel.value=filterTalle;return;}
-  sel.dataset.firma=firma;
-  sel.innerHTML='<option value="">Todos los talles</option>'+talles.map(t=>{const e=String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));return `<option value="${e}">${e}</option>`;}).join('');
-  sel.value=filterTalle;
+  if(dl.dataset.firma===firma)return;
+  dl.dataset.firma=firma;
+  dl.innerHTML=talles.map(t=>{const e=String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));return `<option value="${e}"></option>`;}).join('');
 }
 function renderStock(){
   const list=document.getElementById('stockList');
@@ -3007,10 +2996,13 @@ function renderStock(){
     // Sin filtro de depósito → suma general de todos; con filtro → solo ese depósito
     const rqty=depToShow?getStockInDep(depToShow,can):getTotalStock(can);
     if(rqty<=0)return;
-    const secId=depToShow?(sectorMapDB[depToShow]||{})[can]:(depActivo?(sectorMapDB[depActivo]||{})[can]:null);
+    // Depósito del que se muestra el sector: el filtrado; si no, el activo (si tiene stock ahí); si no, el primero que lo tenga ubicado.
+    const depsCon=Object.keys(stockDB).filter(did=>((stockDB[did]||{})[can]||0)>0);
+    const secDep=depToShow||(depsCon.includes(depActivo)?depActivo:(depsCon.find(did=>(sectorMapDB[did]||{})[can])||depActivo));
+    const secId=secDep?(sectorMapDB[secDep]||{})[can]||null:null;
     if(filterSec&&secId!==filterSec)return;
     if(filterPas){
-      const dp=depToShow||depActivo;
+      const dp=secDep;
       const nomSec=secId&&(sectoresDB[dp]||{})[secId]?String(sectoresDB[dp][secId].nombre).toUpperCase():'';
       if(!nomSec.startsWith(filterPas+'-'))return;
     }
@@ -3020,7 +3012,7 @@ function renderStock(){
     const tn=talleNorm(entry.talle);
     if(tn)tallesHay.add(tn);
     if(filterTalle&&tn!==filterTalle)return;
-    rendered.push({entry,qty:rqty,key:can,secId});
+    rendered.push({entry,qty:rqty,key:can,secId,secDep});
   });
   actualizarTalleFilter([...tallesHay]);
   rendered.sort((a,b)=>{
@@ -3036,13 +3028,16 @@ function renderStock(){
   if(!rendered.length){list.innerHTML='<div class="empty"><div class="icon">📭</div><p>Sin productos.</p></div>';return;}
   const sinCatalogoCount=rendered.filter(r=>r.entry._fallback).length;
   const aviso=sinCatalogoCount?`<div style="margin:8px 0;padding:8px 11px;border-radius:8px;background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.5);color:var(--amber-text);font-size:.78rem;">${resolviendoSinCatalogo||colaSinCatalogo.length?'🔎 Buscando en Odoo '+sinCatalogoCount+' producto(s) con stock que no están en el catálogo…':'⚠️ '+sinCatalogoCount+' producto(s) con stock no están en el catálogo ni en Odoo (aparecen como “fuera del catálogo”). El stock está registrado y se cuenta igual. <button class="btn btn-ghost btn-sm" style="margin-left:6px;" onclick="descargarSinCatalogo()">⬇️ Descargar lista</button>'}</div>`:'';
-  list.innerHTML=aviso+rendered.map(({entry,qty,key,secId})=>{
+  list.innerHTML=aviso+rendered.map(({entry,qty,key,secId,secDep})=>{
     const depToShow=filterDep||null;
-    const secs=depToShow?(sectoresDB[depToShow]||{}):getSectores();
+    const secs=sectoresDB[secDep]||{};
     const sn=secId&&secs[secId]?secs[secId].nombre:'—';
+    // Sin filtro de depósito: cuánto hay en cada depósito y en qué sector
     const depDetail=!depToShow?Object.entries(depositos).map(([did,dep])=>{
       const q=getStockInDep(did,key);
-      return q>0?`<span style="font-size:.65rem;color:var(--muted);">${dep.nombre.replace('Depósito ','Dep.')}: ${q}</span>`:'';
+      if(q<=0)return '';
+      const sid=(sectorMapDB[did]||{})[key],s2=sid&&(sectoresDB[did]||{})[sid];
+      return `<span style="font-size:.65rem;color:var(--muted);">${dep.nombre.replace('Depósito ','Dep.')}: ${q}${s2?' · 📍'+s2.nombre:''}</span>`;
     }).filter(Boolean).join(' · '):'';
     const promoBadge=getPromoBadge(entry.name);
     const alertBadges=getAlertBadges(key,entry.name,qty);
@@ -3053,7 +3048,7 @@ function renderStock(){
         ${alertBadges?`<div style="margin-top:3px;">${alertBadges}</div>`:''}
         ${promoBadge?`<div style="margin-top:2px;">${promoBadge}</div>`:''}
       </div>
-      <div class="rsec"${secId&&secs[secId]?` data-ir-mapa="1" onclick="stockIrAlMapa('${depToShow||depActivo}','${secId}')" style="cursor:pointer;text-decoration:underline;" title="Ver en el mapa"`:''}>${sn}${secId&&secs[secId]?' 🗺️':''}</div>
+      <div class="rsec"${secId&&secs[secId]?` data-ir-mapa="1" onclick="stockIrAlMapa('${secDep}','${secId}')" style="cursor:pointer;text-decoration:underline;" title="Ver en el mapa"`:''}>${sn}${secId&&secs[secId]?' 🗺️':''}</div>
       <div class="rtalle">${entry.talle||'—'}</div>
       <div class="rqty${qty===0?' zero':''}">${qty}</div>
       <div class="rcode">${entry.barcode||entry.sku||'—'}</div>
@@ -3434,8 +3429,9 @@ window.imprimirCartelesDos=function(){
   abrirVentanaImpresion(`Carteles de sectores ${porHoja} por hoja — `+dep,css,hojas,`Imprimí en <b>${cuatro?'horizontal':'vertical'}</b> (A4), tamaño real (100%), sin encabezados ni pies de página. Cortá por las líneas punteadas.`);
 };
 
-window.verSector=function(id){switchTab('stock');const f=document.getElementById('secFilter');if(f){f.value=id;filterSec=id;renderStock();}};
+window.verSector=function(id){switchTab('stock');filterPas='';filterDep=depActivo||'';filterSec=id;pasActualizarChip();renderStock();};
 // Escanear (cámara o pistola) el cartel de un sector en Stock, para filtrar directo por ese sector.
+// Aviso arriba de la lista cuando se está filtrando por un sector o un pasillo escaneado (con "✕ Quitar").
 function pasActualizarChip(){
   const c=document.getElementById('pasChip'),t=document.getElementById('pasChipTxt');
   if(!c)return;
@@ -3443,11 +3439,17 @@ function pasActualizarChip(){
     const m=filterPas.match(/^(\d+)([HV])-P([AB])$/);
     t.textContent=m?`🧭 Pasillo ${filterPas} · Fila ${m[1]} · ${m[2]==='H'?'Horizontal':'Vertical'} · ${m[3]==='A'?'Planta Alta':'Planta Baja'}`:'🧭 Pasillo '+filterPas;
     c.style.display='flex';
+  }else if(filterSec){
+    const dp=filterDep||depActivo;
+    const sec=(sectoresDB[dp]||{})[filterSec];
+    const dep=depositos[dp];
+    t.textContent=`📍 Sector ${sec?sec.nombre:'?'}${dep&&Object.keys(depositos).length>1?' · '+dep.nombre:''}`;
+    c.style.display='flex';
   }else c.style.display='none';
 }
 window.pasLimpiar=function(render){
-  if(!filterPas)return;
-  filterPas='';pasActualizarChip();
+  if(!filterPas&&!filterSec&&!filterDep)return;
+  filterPas='';filterSec='';filterDep='';pasActualizarChip();
   if(render)renderStock();
 };
 window.stockScanSector=function(code){
@@ -3462,7 +3464,6 @@ window.stockScanSector=function(code){
       if(!hay){showToast(`No hay sectores que empiecen con ${pas}- en este depósito`,'err');return;}
       playBeep(true);vibrateDevice(true);
       filterPas=pas;filterSec='';
-      const sf0=document.getElementById('secFilter');if(sf0)sf0.value='';
       pasActualizarChip();renderStock();
       const inp0=document.getElementById('stockScanInput');if(inp0)inp0.value='';
       showToast(`Filtrando por pasillo: ${pas}`,'ok');
@@ -3471,11 +3472,9 @@ window.stockScanSector=function(code){
     showToast('No se encontró ningún sector con ese código','err');return;
   }
   playBeep(true);vibrateDevice(true);
-  filterPas='';pasActualizarChip();
+  filterPas='';
   filterDep=matchSec.depId;filterSec=matchSec.id;
-  updateSecSelects();renderStock();
-  const df=document.getElementById('depFilter');if(df)df.value=matchSec.depId;
-  const sf=document.getElementById('secFilter');if(sf)sf.value=matchSec.id;
+  pasActualizarChip();renderStock();
   const inp=document.getElementById('stockScanInput');if(inp)inp.value='';
   showToast(`Filtrando por sector: ${matchSec.nombre}`,'ok');
 };
