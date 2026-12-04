@@ -20,7 +20,7 @@
   <script src="planilla.js?v=1" defer></script>
   <script src="deposito.js?v=1" defer></script>
   <script src="operador.js?v=1" defer></script>
-  <script src="menu.js?v=4" defer></script>
+  <script src="menu.js?v=5" defer></script>
   <script src="mensajes.js?v=1" defer></script>
   <script src="llamadas.js?v=6" defer></script>
   <script src="salud.js?v=1" defer></script>
@@ -768,7 +768,7 @@
       </div>
       <div class="stabs">
         <div class="stab active" data-sub="saldo" onclick="switchSub('saldo')">📦 Saldo actual</div>
-        <div class="stab" data-sub="movs" onclick="switchSub('movs')">📋 Movimientos</div>
+        <div class="stab" data-sub="movs" id="stabMovs" onclick="switchSub('movs')">📜 Mi historial</div>
       </div>
       <div id="sub-saldo" class="stbl">
         <div class="stbl-hdr stk"><span>Producto</span><span>Sector</span><span>Talle</span><span>Cant.</span><span>Código</span></div>
@@ -1574,7 +1574,7 @@ window.toggleTema=function(){
   aplicarTema(t);
 };
 aplicarTema(document.documentElement.getAttribute('data-theme')||'oscuro');
-const APP_BUILD = '2026120176';
+const APP_BUILD = '2026120177';
 async function checkForUpdate(){
   try{
     const res = await fetch(location.pathname + '?_v=' + Date.now(), { cache: 'no-store' });
@@ -2140,6 +2140,7 @@ window.addEventListener('DOMContentLoaded',()=>{
         localStorage.setItem('ss_lastUid', user.uid);
         document.getElementById('loginScreen').style.display='none';
         const sh=document.getElementById('appShell');sh.style.display='flex';
+        iniciarMenu(); // el menú por grupos se arma ya, antes de cargar los datos (si no, se ve un instante el menú viejo)
         updateDisplayName();
         await fbLoadProfile();
         await fbLoad();fbListenMov();fbListenCatalog();fbListenAuditoria();fbListenStock();fbListenUltimoMov();fbListenNoEncontrados();fbListenPlanilla();fbListenSolicitudes();fbListenVentasMeli();fbListenMapas();fbListenVentasConfig();fbListenVentasLocal();
@@ -4849,7 +4850,7 @@ window.pinPress = function(key){
         document.getElementById('adminModal').classList.remove('show');
         document.getElementById('adminBadge').style.display='block';
         document.getElementById('tabEmpleados').style.display='flex';
-        document.getElementById('btnBorrarHist').style.display='block';
+        document.getElementById('btnBorrarHist').style.display='block';histEtiqueta();
         document.getElementById('tabAlertas').style.display='';
         document.getElementById('tabAuditoria').style.display='flex';
         document.getElementById('tabMeli').style.display='flex';
@@ -5281,6 +5282,7 @@ window.salirAdmin = function(){
   });
   const btnHist=document.getElementById('btnBorrarHist');
   if(btnHist)btnHist.style.display='none';
+  histEtiqueta();
   document.getElementById('adminBadge').style.display='none';
   const mbe=document.getElementById('mapaBtnEditar');
   if(mbe)mbe.style.display='none';
@@ -5598,6 +5600,8 @@ window.setExcepcion=async function(key){
   showToast('✏️ Umbral actualizado','ok');
 };
 
+// Stock › historial: cada usuario ve "Mi historial"; el admin, el de todos.
+function histEtiqueta(){const t=document.getElementById('stabMovs');if(t)t.textContent=isAdmin?'📜 Historial (todos)':'📜 Mi historial';}
 // Update historial to show depot
 function renderHG(){
   const l=document.getElementById('hGList');
@@ -5605,6 +5609,7 @@ function renderHG(){
   const tf=document.getElementById('hTipoF')?.value||'';
   const myName=getDisplayName();
 
+  histEtiqueta();
   // Non-admin: only see own movements, hide user filter
   const userFilterRow=document.getElementById('historialUserFilterRow');
   if(userFilterRow) userFilterRow.style.display=isAdmin?'flex':'none'; // 'flex': usuario y tipo uno al lado del otro

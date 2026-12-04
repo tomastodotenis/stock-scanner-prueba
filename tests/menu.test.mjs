@@ -39,7 +39,7 @@ test('Menú por grupos: cada grupo muestra sus pestañas, lo de admin solo con P
       // al configurar el aparato se eligen pestañas sueltas (no las de admin) y no se puede dejar sin ninguna
       Menu.configurar();
       out.opciones = [...document.querySelectorAll('#menuModal [data-tid]')].map(c => c.dataset.tid);
-      out.etiquetaVentas = [...document.querySelectorAll('#menuModal label')].map(l => l.textContent.trim()).filter(t => /Ventas/.test(t));
+      out.etiquetaVentas = [...document.querySelectorAll('#menuModal label')].map(l => l.textContent.trim()).filter(t => /Ventas (Local|MeLi)/.test(t));
       document.querySelectorAll('#menuModal [data-tid]').forEach(c => { c.checked = false; });
       document.getElementById('menuOk').click();
       out.sinNada = { guardado: localStorage.getItem('ss_menu_tabs'), abierto: document.getElementById('menuModal').classList.contains('show') };
@@ -63,18 +63,24 @@ test('Menú por grupos: cada grupo muestra sus pestañas, lo de admin solo con P
       localStorage.removeItem('ss_menu_grupos'); localStorage.setItem('ss_menu_tabs', JSON.stringify(['ventas', 'planilla']));
       Menu.asegurar();
       out.caja = { scanner: Menu.puede('scanner'), pagina: activo(), grupos: grupos(), tabs: vis() };
+      localStorage.setItem('ss_menu_tabs', JSON.stringify(['ventas', 'stock'])); Menu.asegurar();
+      document.querySelector('#grupoBar [data-g="ventas"]').click(); switchTab('stock');
+      out.cajaStock = { grupos: grupos(), tabs: vis(), grupoEnStock: grupoAbierto() };
+      localStorage.removeItem('ss_menu_tabs'); Menu.aplicar();
+      document.querySelector('#grupoBar [data-g="deposito"]').click(); switchTab('stock'); out.stockDesdeDeposito = grupoAbierto();
+      isAdmin = true; Menu.configurar(); out.notaStock = document.querySelector('#menuModal [data-tid="stock"]').parentElement.textContent; document.getElementById('menuNo').click(); isAdmin = false;
       return out;
     });
     assert.deepEqual(r.g1, ['deposito', 'ventas', 'comunicacion', 'analisis'], 'sin admin no aparece Administración');
     assert.deepEqual(r.inicio, { tabs: ['scanner', 'stock', 'mapa', 'traslados', 'sectores'], grupo: 'deposito', pagina: 'scanner' });
-    assert.deepEqual(r.ventas, { tabs: ['ventas', 'planilla'], pagina: 'ventas' }, 'Ventas: Ventas Local y Planilla (MeLi Sync es solo admin)');
+    assert.deepEqual(r.ventas, { tabs: ['ventas', 'planilla', 'stock'], pagina: 'ventas' }, 'Ventas: Ventas Local, Ventas MeLi y Stock (MeLi Sync es solo admin)');
     assert.deepEqual(r.contraido, { tabs: [], pagina: 'ventas', barra: false, grupo: null }, 'al contraer se queda en la pantalla actual');
     assert.deepEqual(r.deposito, { tabs: ['scanner', 'stock', 'mapa', 'traslados', 'sectores'], barra: true });
     assert.deepEqual(r.analisis, ['ranking', 'promos', 'import'], 'Promos MeLi va en Análisis');
     assert.equal(r.alAvisar.grupo, 'comunicacion'); assert.deepEqual(r.alAvisar.tabs, ['mensajes', 'solicitudes'], 'Comunicación: Mensajes y Solicitudes (Historial ahora está en Stock › Movimientos)');
     assert.equal(r.g2.length, 5);
     assert.deepEqual(r.adminTabs.sort(), ['alertas', 'empleados']);
-    assert.deepEqual(r.ventasAdmin, ['ventas', 'planilla', 'meli']);
+    assert.deepEqual(r.ventasAdmin, ['ventas', 'planilla', 'stock', 'meli']);
     assert.deepEqual(r.analisisAdmin, ['ranking', 'promos', 'auditoria', 'import']);
     assert.deepEqual(r.depositoAdmin, ['scanner', 'stock', 'mapa', 'traslados', 'sectores', 'deposito']);
     assert.deepEqual(r.opciones, ['scanner', 'stock', 'mapa', 'traslados', 'sectores', 'ventas', 'planilla', 'mensajes', 'solicitudes', 'ranking', 'promos', 'import']);
@@ -87,6 +93,19 @@ test('Menú por grupos: cada grupo muestra sus pestañas, lo de admin solo con P
     assert.deepEqual(r.puede, { ventas: false, stock: true, scanner: true });
     assert.equal(r.puedeAdmin, true);
     assert.deepEqual(r.caja, { scanner: false, pagina: 'ventas', grupos: ['ventas'], tabs: ['ventas', 'planilla'] });
+    assert.deepEqual(r.cajaStock, { grupos: ['ventas'], tabs: ['ventas', 'stock'], grupoEnStock: 'ventas' }, 'caja con Stock: solo el grupo Ventas, sin un Depósito con Stock solo');
+    assert.deepEqual(r.stockDesdeDeposito, 'deposito', 'Stock abierto desde Depósito se queda en Depósito');
+    assert.match(r.notaStock, /también en Ventas/);
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
+});
+
+test('El menú por grupos se arma apenas aparece la app, antes de esperar los datos (si no, se ve un instante el menú viejo)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(resolve(raiz, 'index.html'), 'utf8');
+  const mostrar = html.indexOf("sh.style.display='flex';");
+  const menu = html.indexOf('iniciarMenu();', mostrar);
+  const datos = html.indexOf('await fbLoadProfile();', mostrar);
+  assert.ok(mostrar > 0 && menu > mostrar && datos > 0, 'están las tres partes');
+  assert.ok(menu < datos, 'iniciarMenu() va antes de cargar el perfil y los datos');
 });

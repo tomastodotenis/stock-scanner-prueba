@@ -5,7 +5,7 @@
   'use strict';
   const GRUPOS = [
     { id: 'deposito', nom: '📦 Depósito', tabs: ['scanner', 'stock', 'mapa', 'traslados', 'sectores', 'deposito'] },
-    { id: 'ventas', nom: '🛒 Ventas', tabs: ['ventas', 'planilla', 'meli'] },
+    { id: 'ventas', nom: '🛒 Ventas', tabs: ['ventas', 'planilla', 'stock', 'meli'] }, // Stock también acá: los que venden lo consultan
     { id: 'comunicacion', nom: '💬 Comunicación', tabs: ['mensajes', 'solicitudes'] },
     { id: 'analisis', nom: '📊 Análisis', tabs: ['ranking', 'promos', 'auditoria', 'import'] },
     { id: 'admin', nom: '⚙️ Administración', tabs: ['empleados', 'alertas'] },
@@ -23,10 +23,16 @@
     const g = leer(K); if (g) return GRUPOS.filter(x => g.includes(x.id)).flatMap(x => x.tabs);
     return null;
   }
-  const grupoDe = tab => GRUPOS.find(g => g.tabs.includes(tab)) || null;
+  const grupoDe = tab => GRUPOS.find(g => g.tabs.includes(tab)) || null; // el primero (el "dueño" de la pestaña)
+  const compartida = tab => GRUPOS.filter(g => g.tabs.includes(tab)).length > 1; // ej. Stock: está en Depósito y en Ventas
   const tabOk = t => H.isAdmin() || (!SOLO_ADMIN.includes(t) && (!permitidas() || permitidas().includes(t)));
   const tabsVisiblesDe = g => g.tabs.filter(tabOk);
-  const gruposDisponibles = () => GRUPOS.filter(g => tabsVisiblesDe(g).length);
+  // Un grupo aparece si tiene alguna pestaña propia habilitada. Las compartidas (Stock) no alcanzan solas:
+  // así un aparato de caja con Ventas Local + Stock ve solo el grupo Ventas, y no un Depósito con Stock solo.
+  function gruposDisponibles() {
+    const conPropias = GRUPOS.filter(g => tabsVisiblesDe(g).some(t => !compartida(t)));
+    return conPropias.length ? conPropias : GRUPOS.filter(g => tabsVisiblesDe(g).length).slice(0, 1);
+  }
 
   // ¿Esta pestaña se puede abrir en este aparato?
   function puede(tab) { if (!H) return true; return !grupoDe(tab) || tabOk(tab); }
@@ -68,7 +74,7 @@
     GRUPOS.forEach(g => {
       const b = bar.querySelector('[data-g="' + g.id + '"]'); if (!b) return;
       let n = 0;
-      g.tabs.forEach(t => { const el = document.querySelector('.tab[data-tab="' + t + '"]'); const m = el && /\((\d+)\)/.exec(el.textContent); if (m) n += +m[1]; });
+      g.tabs.filter(t => !compartida(t)).forEach(t => { const el = document.querySelector('.tab[data-tab="' + t + '"]'); const m = el && /\((\d+)\)/.exec(el.textContent); if (m) n += +m[1]; });
       let p = b.querySelector('.gpt');
       if (n && !p) { p = document.createElement('span'); p.className = 'gpt'; b.appendChild(p); }
       if (p) { if (n) p.textContent = n; else p.remove(); }
@@ -83,7 +89,8 @@
     document.querySelectorAll('.tab').forEach(t => {
       const n = t.dataset.tab, pertenece = grupoDe(n);
       t.classList.toggle('tab-oculta', !!pertenece && !(g && g.tabs.includes(n) && tabOk(n))); // fuera del grupo abierto o no habilitada en este aparato
-      t.style.order = pertenece ? String(pertenece.tabs.indexOf(n) + 1) : '0'; // dentro del grupo, en el orden definido arriba
+      const orden = g && g.tabs.includes(n) ? g : pertenece;
+      t.style.order = orden ? String(orden.tabs.indexOf(n) + 1) : '0'; // dentro del grupo, en el orden definido arriba
     });
     const barra = document.querySelector('.tabs'); if (barra) barra.style.display = g ? '' : 'none'; // sin grupo abierto no queda una barra vacía
     contadores();
@@ -91,7 +98,10 @@
   // Cada vez que se cambia de pestaña (también por avisos, atajos, etc.), el grupo acompaña.
   function alCambiarTab(tab) {
     if (!H) return;
-    const g = grupoDe(tab);
+    // Si la pestaña está en el grupo que ya está abierto (ej. Stock desde Ventas), se queda en ese grupo.
+    const disp = gruposDisponibles();
+    const abierto = disp.find(x => x.id === actual && x.tabs.includes(tab));
+    const g = abierto || disp.find(x => x.tabs.includes(tab)) || grupoDe(tab);
     actual = g ? g.id : null;
     if (g) ultima[g.id] = tab;
     aplicar();
@@ -103,11 +113,11 @@
     if (!H || !H.isAdmin()) return;
     if (!modal) { modal = document.createElement('div'); modal.className = 'profile-modal'; modal.id = 'menuModal'; document.body.appendChild(modal); }
     const perm = permitidas();
-    const grupos = GRUPOS.filter(g => g.id !== 'admin').map(g => ({ g, tabs: g.tabs.filter(t => !SOLO_ADMIN.includes(t)) })).filter(x => x.tabs.length);
+    const grupos = GRUPOS.filter(g => g.id !== 'admin').map(g => ({ g, tabs: g.tabs.filter(t => !SOLO_ADMIN.includes(t) && grupoDe(t) === g) })).filter(x => x.tabs.length);
     modal.innerHTML = `<div class="profile-card" style="max-height:88vh;overflow-y:auto;"><h2 style="font-size:1.05rem;font-weight:700;text-align:center;">🧭 Qué ve este aparato</h2>
       <div style="font-size:.76rem;color:var(--muted);">Marcá las pestañas que van a ver las personas que usen este aparato. Si un grupo queda sin ninguna, no aparece. Vos, con tu PIN de admin, siempre ves todo.</div>
       ${grupos.map(({ g, tabs }) => `<div style="padding:4px 0;"><div style="font-weight:700;font-size:.9rem;margin-bottom:2px;">${g.nom}</div>
-        ${tabs.map(t => `<label style="display:flex;gap:10px;align-items:center;font-size:.92rem;padding:5px 0 5px 14px;"><input type="checkbox" data-tid="${t}" ${!perm || perm.includes(t) ? 'checked' : ''} style="width:20px;height:20px;"> ${nombreTab(t)}</label>`).join('')}</div>`).join('')}
+        ${tabs.map(t => `<label style="display:flex;gap:10px;align-items:center;font-size:.92rem;padding:5px 0 5px 14px;"><input type="checkbox" data-tid="${t}" ${!perm || perm.includes(t) ? 'checked' : ''} style="width:20px;height:20px;"> ${nombreTab(t)}${compartida(t) ? ` <span style="font-size:.72rem;color:var(--muted);">(también en ${GRUPOS.filter(x => x.tabs.includes(t) && x !== g).map(x => x.nom.replace(/^\S+\s/, '')).join(', ')})</span>` : ''}</label>`).join('')}</div>`).join('')}
       <div style="display:flex;gap:8px;"><button class="btn btn-primary btn-sm" id="menuOk" style="flex:1;justify-content:center;">Guardar</button><button class="btn btn-ghost btn-sm" id="menuNo" style="flex:1;justify-content:center;">Cancelar</button></div></div>`;
     modal.querySelector('#menuNo').onclick = () => modal.classList.remove('show');
     modal.querySelector('#menuOk').onclick = () => {
