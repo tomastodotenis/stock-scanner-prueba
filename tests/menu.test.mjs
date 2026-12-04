@@ -16,7 +16,7 @@ test('Menú por grupos: cada grupo muestra sus pestañas, lo de admin solo con P
       const activo = () => document.querySelector('.tab.active').dataset.tab;
       const grupoAbierto = () => { const b = document.querySelector('#grupoBar .activo'); return b ? b.dataset.g : null; };
       const barraVisible = () => document.querySelector('.tabs').style.display !== 'none';
-      localStorage.removeItem('ss_menu_grupos');
+      localStorage.removeItem('ss_menu_grupos'); localStorage.removeItem('ss_menu_tabs');
       isAdmin = false; iniciarMenu();
       out.g1 = grupos();
       out.inicio = { tabs: vis(), grupo: grupoAbierto(), pagina: activo() }; // arranca en Escanear, dentro de Depósito
@@ -36,37 +36,53 @@ test('Menú por grupos: cada grupo muestra sus pestañas, lo de admin solo con P
       document.querySelector('#grupoBar [data-g="ventas"]').click(); out.ventasAdmin = vis();
       document.querySelector('#grupoBar [data-g="analisis"]').click(); out.analisisAdmin = vis();
       document.querySelector('#grupoBar [data-g="deposito"]').click(); out.depositoAdmin = vis();
-      // al configurar el aparato no se puede dejar sin ningún grupo
+      // al configurar el aparato se eligen pestañas sueltas (no las de admin) y no se puede dejar sin ninguna
       Menu.configurar();
-      document.querySelectorAll('#menuModal [data-gid]').forEach(c => { c.checked = false; });
+      out.opciones = [...document.querySelectorAll('#menuModal [data-tid]')].map(c => c.dataset.tid);
+      out.etiquetaVentas = [...document.querySelectorAll('#menuModal label')].map(l => l.textContent.trim()).filter(t => /Ventas/.test(t));
+      document.querySelectorAll('#menuModal [data-tid]').forEach(c => { c.checked = false; });
       document.getElementById('menuOk').click();
-      out.sinGrupos = { guardado: localStorage.getItem('ss_menu_grupos'), abierto: document.getElementById('menuModal').classList.contains('show') };
-      document.getElementById('menuNo').click();
-      // aparato limitado a Depósito: Escanear sí, Ventas no
+      out.sinNada = { guardado: localStorage.getItem('ss_menu_tabs'), abierto: document.getElementById('menuModal').classList.contains('show') };
+      // caja: solo Ventas Local (sin Ventas MeLi)
+      document.querySelector('#menuModal [data-tid="ventas"]').checked = true;
+      document.getElementById('menuOk').click();
+      out.guardadoCaja = JSON.parse(localStorage.getItem('ss_menu_tabs'));
+      isAdmin = false; Menu.asegurar(); // lo que hace "salir de admin"
+      out.cajaSolo = { grupos: grupos(), tabs: vis(), planilla: Menu.puede('planilla'), pagina: activo() };
+      isAdmin = true;
+      // marcar todo deja el aparato sin límites
+      Menu.configurar(); document.querySelectorAll('#menuModal [data-tid]').forEach(c => { c.checked = true; }); document.getElementById('menuOk').click();
+      out.todo = localStorage.getItem('ss_menu_tabs');
+      // configuración vieja por grupos (aparatos ya configurados): se sigue respetando
       localStorage.setItem('ss_menu_grupos', JSON.stringify(['deposito']));
       isAdmin = false; Menu.aplicar(); out.g3 = grupos(); out.puede = { ventas: Menu.puede('ventas'), stock: Menu.puede('stock'), scanner: Menu.puede('scanner') };
       isAdmin = true; out.puedeAdmin = Menu.puede('ventas');
       // aparato de caja (solo Ventas): no tiene Escanear y arranca en Ventas Local
       isAdmin = false; ['tabEmpleados', 'tabAlertas', 'tabAuditoria', 'tabMeli', 'tabDeposito'].forEach(id => { document.getElementById(id).style.display = 'none'; }); // lo que hace "salir de admin"
       document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === 'scanner'));
-      localStorage.setItem('ss_menu_grupos', JSON.stringify(['ventas']));
+      localStorage.removeItem('ss_menu_grupos'); localStorage.setItem('ss_menu_tabs', JSON.stringify(['ventas', 'planilla']));
       Menu.asegurar();
       out.caja = { scanner: Menu.puede('scanner'), pagina: activo(), grupos: grupos(), tabs: vis() };
       return out;
     });
     assert.deepEqual(r.g1, ['deposito', 'ventas', 'comunicacion', 'analisis'], 'sin admin no aparece Administración');
-    assert.deepEqual(r.inicio, { tabs: ['scanner', 'stock', 'mapa', 'traslados', 'solicitudes', 'sectores'], grupo: 'deposito', pagina: 'scanner' });
+    assert.deepEqual(r.inicio, { tabs: ['scanner', 'stock', 'mapa', 'traslados', 'sectores'], grupo: 'deposito', pagina: 'scanner' });
     assert.deepEqual(r.ventas, { tabs: ['ventas', 'planilla'], pagina: 'ventas' }, 'Ventas: Ventas Local y Planilla (MeLi Sync es solo admin)');
     assert.deepEqual(r.contraido, { tabs: [], pagina: 'ventas', barra: false, grupo: null }, 'al contraer se queda en la pantalla actual');
-    assert.deepEqual(r.deposito, { tabs: ['scanner', 'stock', 'mapa', 'traslados', 'solicitudes', 'sectores'], barra: true });
+    assert.deepEqual(r.deposito, { tabs: ['scanner', 'stock', 'mapa', 'traslados', 'sectores'], barra: true });
     assert.deepEqual(r.analisis, ['ranking', 'promos', 'import'], 'Promos MeLi va en Análisis');
-    assert.equal(r.alAvisar.grupo, 'comunicacion'); assert.deepEqual(r.alAvisar.tabs, ['mensajes', 'historial']);
+    assert.equal(r.alAvisar.grupo, 'comunicacion'); assert.deepEqual(r.alAvisar.tabs, ['mensajes', 'solicitudes', 'historial'], 'Solicitudes va en Comunicación');
     assert.equal(r.g2.length, 5);
     assert.deepEqual(r.adminTabs.sort(), ['alertas', 'empleados']);
     assert.deepEqual(r.ventasAdmin, ['ventas', 'planilla', 'meli']);
     assert.deepEqual(r.analisisAdmin, ['ranking', 'promos', 'auditoria', 'import']);
-    assert.deepEqual(r.depositoAdmin, ['scanner', 'stock', 'mapa', 'traslados', 'solicitudes', 'sectores', 'deposito']);
-    assert.deepEqual(r.sinGrupos, { guardado: null, abierto: true });
+    assert.deepEqual(r.depositoAdmin, ['scanner', 'stock', 'mapa', 'traslados', 'sectores', 'deposito']);
+    assert.deepEqual(r.opciones, ['scanner', 'stock', 'mapa', 'traslados', 'sectores', 'ventas', 'planilla', 'mensajes', 'solicitudes', 'historial', 'ranking', 'promos', 'import']);
+    assert.deepEqual(r.etiquetaVentas, ['🛒 Ventas Local', '🛍️ Ventas MeLi']);
+    assert.deepEqual(r.sinNada, { guardado: null, abierto: true });
+    assert.deepEqual(r.guardadoCaja, ['ventas']);
+    assert.deepEqual(r.cajaSolo, { grupos: ['ventas'], tabs: ['ventas'], planilla: false, pagina: 'ventas' });
+    assert.equal(r.todo, null);
     assert.deepEqual(r.g3, ['deposito']);
     assert.deepEqual(r.puede, { ventas: false, stock: true, scanner: true });
     assert.equal(r.puedeAdmin, true);

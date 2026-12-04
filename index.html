@@ -20,7 +20,7 @@
   <script src="planilla.js?v=1" defer></script>
   <script src="deposito.js?v=1" defer></script>
   <script src="operador.js?v=1" defer></script>
-  <script src="menu.js?v=2" defer></script>
+  <script src="menu.js?v=3" defer></script>
   <script src="mensajes.js?v=1" defer></script>
   <script src="llamadas.js?v=6" defer></script>
   <script src="salud.js?v=1" defer></script>
@@ -1575,7 +1575,7 @@ window.toggleTema=function(){
   aplicarTema(t);
 };
 aplicarTema(document.documentElement.getAttribute('data-theme')||'oscuro');
-const APP_BUILD = '2026120172';
+const APP_BUILD = '2026120173';
 async function checkForUpdate(){
   try{
     const res = await fetch(location.pathname + '?_v=' + Date.now(), { cache: 'no-store' });
@@ -5236,7 +5236,7 @@ window.requireAdmin = function(fn){
 };
 
 window.salirAdmin = function(){
-  isAdmin=false;msgDiagVisible();if(window.Menu)window.Menu.aplicar();
+  isAdmin=false;msgDiagVisible();if(window.Menu)window.Menu.asegurar(); // si la pantalla abierta no está habilitada en este aparato, pasa a la primera que sí
   // Hide admin-only tabs immediately
   ['tabAlertas','tabEmpleados','tabAuditoria','tabMeli','tabDeposito'].forEach(id=>{
     const el=document.getElementById(id);
