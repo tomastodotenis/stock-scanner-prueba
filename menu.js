@@ -5,10 +5,10 @@
   'use strict';
   const GRUPOS = [
     { id: 'deposito', nom: '📦 Depósito', tabs: ['scanner', 'stock', 'mapa', 'traslados', 'sectores', 'deposito'] },
-    { id: 'ventas', nom: '🛒 Ventas', tabs: ['ventas', 'planilla', 'stock', 'meli'] }, // Stock también acá: los que venden lo consultan
+    { id: 'ventas', nom: '🛒 Ventas', tabs: ['ventas', 'planilla', 'stock'] }, // Stock también acá: los que venden lo consultan
     { id: 'comunicacion', nom: '💬 Comunicación', tabs: ['mensajes', 'solicitudes'] },
-    { id: 'analisis', nom: '📊 Análisis', tabs: ['ranking', 'promos', 'auditoria', 'import'] },
-    { id: 'admin', nom: '⚙️ Administración', tabs: ['empleados', 'alertas'] },
+    { id: 'analisis', nom: '📊 Análisis', tabs: ['ranking', 'promos', 'import'] },
+    { id: 'admin', nom: '⚙️ Administración', tabs: ['empleados', 'alertas', 'auditoria', 'meli'] },
   ];
   const SOLO_ADMIN = ['empleados', 'alertas', 'auditoria', 'meli', 'deposito'];
   const K = 'ss_menu_grupos'; // forma vieja (grupos enteros); se sigue leyendo para no perder lo configurado
