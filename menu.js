@@ -6,7 +6,7 @@
   const GRUPOS = [
     { id: 'deposito', nom: '📦 Depósito', tabs: ['scanner', 'stock', 'mapa', 'traslados', 'sectores', 'deposito'] },
     { id: 'ventas', nom: '🛒 Ventas', tabs: ['ventas', 'planilla', 'meli'] },
-    { id: 'comunicacion', nom: '💬 Comunicación', tabs: ['mensajes', 'solicitudes', 'historial'] },
+    { id: 'comunicacion', nom: '💬 Comunicación', tabs: ['mensajes', 'solicitudes'] },
     { id: 'analisis', nom: '📊 Análisis', tabs: ['ranking', 'promos', 'auditoria', 'import'] },
     { id: 'admin', nom: '⚙️ Administración', tabs: ['empleados', 'alertas'] },
   ];

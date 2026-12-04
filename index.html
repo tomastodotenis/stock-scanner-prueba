@@ -20,7 +20,7 @@
   <script src="planilla.js?v=1" defer></script>
   <script src="deposito.js?v=1" defer></script>
   <script src="operador.js?v=1" defer></script>
-  <script src="menu.js?v=3" defer></script>
+  <script src="menu.js?v=4" defer></script>
   <script src="mensajes.js?v=1" defer></script>
   <script src="llamadas.js?v=6" defer></script>
   <script src="salud.js?v=1" defer></script>
@@ -440,7 +440,6 @@
     <div class="tab" data-tab="traslados">🔄 Traslados</div>
     <div class="tab" data-tab="solicitudes">📨 Solicitudes</div>
     <div class="tab" data-tab="mensajes">💬 Mensajes</div>
-    <div class="tab" data-tab="historial">📜 Historial</div>
     <div class="tab" data-tab="sectores">📍 Sectores</div>
     <div class="tab" data-tab="planilla">🛍️ Ventas MeLi</div>
     <div class="tab" data-tab="ranking">🏆 Ranking</div>
@@ -771,35 +770,31 @@
         <div class="stbl-hdr stk"><span>Producto</span><span>Sector</span><span>Talle</span><span>Cant.</span><span>Código</span></div>
         <div id="stockList"><div class="empty"><div class="icon">📭</div><p>Sin datos.</p></div></div>
       </div>
-      <div id="sub-movs" style="display:none;" class="stbl">
-        <div id="movList"><div class="empty"><div class="icon">📋</div><p>Sin movimientos.</p></div></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- HISTORIAL GLOBAL -->
-  <div class="page" id="page-historial">
-    <div style="padding:13px 15px;display:flex;flex-direction:column;gap:11px;">
-      <div style="display:flex;gap:7px;" id="historialUserFilterRow">
-        <select id="hUserF" class="inp" onchange="renderHG()" style="flex:1;"><option value="">Todos los usuarios</option></select>
-        <select id="hTipoF" class="inp" onchange="renderHG()" style="flex:1;">
-          <option value="">Todos</option>
-          <option value="entrada">📥 Entradas</option>
-          <option value="salida">📤 Salidas</option>
-          <option value="traslado">🔄 Traslados</option>
-          <option value="ajuste">🧮 Ajustes de auditoría</option>
-        </select>
-      </div>
-      <select id="hDepF" class="inp" onchange="renderHG()" style="display:none;">
-        <option value="">Todos los depósitos</option>
-      </select>
-      <button id="btnBorrarHist" class="btn btn-danger btn-sm" style="display:none;" onclick="borrarHistorial()">🗑 Borrar todo el historial</button>
-      <div class="stbl">
-        <div style="padding:9px 13px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border);">
-          <span class="slabel" id="historialTitle">Últimos 100 movimientos</span>
-          <span id="hSync" style="font-size:.7rem;color:var(--muted);">⏳ Cargando...</span>
+      <div id="sub-movs" style="display:none;">
+        <!-- Historial de movimientos: cada usuario ve los suyos; el admin, los de todos (con filtros y borrar) -->
+        <div style="display:flex;flex-direction:column;gap:11px;">
+        <div style="display:flex;gap:7px;" id="historialUserFilterRow">
+          <select id="hUserF" class="inp" onchange="renderHG()" style="flex:1;"><option value="">Todos los usuarios</option></select>
+          <select id="hTipoF" class="inp" onchange="renderHG()" style="flex:1;">
+            <option value="">Todos</option>
+            <option value="entrada">📥 Entradas</option>
+            <option value="salida">📤 Salidas</option>
+            <option value="traslado">🔄 Traslados</option>
+            <option value="ajuste">🧮 Ajustes de auditoría</option>
+          </select>
         </div>
-        <div id="hGList"><div class="empty"><div class="icon">📋</div><p>Sin movimientos.</p></div></div>
+        <select id="hDepF" class="inp" onchange="renderHG()" style="display:none;">
+          <option value="">Todos los depósitos</option>
+        </select>
+        <button id="btnBorrarHist" class="btn btn-danger btn-sm" style="display:none;" onclick="borrarHistorial()">🗑 Borrar todo el historial</button>
+        <div class="stbl">
+          <div style="padding:9px 13px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border);">
+            <span class="slabel" id="historialTitle">Últimos 100 movimientos</span>
+            <span id="hSync" style="font-size:.7rem;color:var(--muted);">⏳ Cargando...</span>
+          </div>
+          <div id="hGList"><div class="empty"><div class="icon">📋</div><p>Sin movimientos.</p></div></div>
+        </div>
+        </div>
       </div>
     </div>
   </div>
@@ -1575,7 +1570,7 @@ window.toggleTema=function(){
   aplicarTema(t);
 };
 aplicarTema(document.documentElement.getAttribute('data-theme')||'oscuro');
-const APP_BUILD = '2026120173';
+const APP_BUILD = '2026120174';
 async function checkForUpdate(){
   try{
     const res = await fetch(location.pathname + '?_v=' + Date.now(), { cache: 'no-store' });
@@ -2264,7 +2259,6 @@ window.switchTab=function(name){
   }catch(e){}
   document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id==='page-'+name));
   if(name==='stock')renderStock();
-  if(name==='historial')renderHG();
   if(name==='sectores'){renderSectores();updateSecSelects();}
   if(name==='empleados'){renderEmpleados();}
   if(name==='traslados')updateTrasladoSels();
@@ -3019,18 +3013,7 @@ function renderUltMovs(){
   const esc=x=>String(x==null?'':x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   el.innerHTML=l.map(m=>{const ent=m.tipo==='entrada';return`<div class="um-row"><div class="um-t"><div class="um-n">${esc(m.nombre)}${m.talle?' · '+esc(m.talle):''}</div><div class="um-m">${ent?'Entrada':'Salida'}${m.motivo?' · '+esc(m.motivo):''} · 👤 ${esc(m.usuario||'—')}${m.depositoNombre&&m.depositoNombre!=='—'?' · '+esc(m.depositoNombre):''} · ${esc(m.fecha||'')} ${esc(m.hora||'')}</div></div><span class="um-chip ${ent?'um-in':'um-out'}">${ent?'▲ +':'▼ −'}${esc(m.qty)}</span></div>`;}).join('');
 }
-function renderMovList(){
-  const l=document.getElementById('movList');
-  const filtered=movimientos.filter(m=>m.tipo!=='traslado');
-  if(!filtered.length){l.innerHTML='<div class="empty"><div class="icon">📋</div><p>Sin movimientos.</p></div>';return;}
-  l.innerHTML=filtered.map(m=>`
-    <div class="mov">
-      <div>${m.tipo==='entrada'?'📥':'📤'}</div>
-      <div><div class="mv-name">${m.nombre}${m.talle?' · '+m.talle:''}</div>
-      <div class="mv-meta">📍 ${m.sectorNombre||'—'} · 👤 ${m.usuario||'—'} · ${m.fecha||''} ${m.hora||''}</div></div>
-      <div class="mv-qty" style="color:${m.tipo==='entrada'?'var(--accent-text)':'var(--danger)'};">${m.tipo==='entrada'?'+':'-'}${m.qty}</div>
-    </div>`).join('');
-}
+function renderMovList(){renderHG();} // Stock › Movimientos es el historial (antes había una pestaña Historial aparte)
 
 // ── HISTORIAL GLOBAL ──
 
@@ -5570,7 +5553,7 @@ function renderHG(){
 
   // Non-admin: only see own movements, hide user filter
   const userFilterRow=document.getElementById('historialUserFilterRow');
-  if(userFilterRow) userFilterRow.style.display=isAdmin?'':'none';
+  if(userFilterRow) userFilterRow.style.display=isAdmin?'flex':'none'; // 'flex': usuario y tipo uno al lado del otro
 
   const users=[...new Set(movimientos.map(m=>m.usuario).filter(Boolean))];
   const us=document.getElementById('hUserF');
@@ -6596,7 +6579,7 @@ window.cerrarAuditoria=function(){
   const diffs=computeAuditDiffs();
   const pend=diffs.filter(d=>d.estado!=='coincide'&&!d.corregido).length;
   const msg=pend>0
-    ? `Todavía quedan ${pend} diferencia(s) sin corregir. ¿Cerrar igual la auditoría?\n\nEl historial de lo contado no se pierde (queda en Historial lo que sí corregiste), pero esta sesión de auditoría se cierra.`
+    ? `Todavía quedan ${pend} diferencia(s) sin corregir. ¿Cerrar igual la auditoría?\n\nEl historial de lo contado no se pierde (queda en Stock › Movimientos lo que sí corregiste), pero esta sesión de auditoría se cierra.`
     : '¿Cerrar esta auditoría? Ya está todo revisado.';
   if(!confirm(msg))return;
   auditoria={activa:false,id:null,iniciadoPor:'',fechaInicio:'',snapshot:{},conteo:{},corregidos:{}};

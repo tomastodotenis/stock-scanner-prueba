@@ -71,13 +71,13 @@ test('Menú por grupos: cada grupo muestra sus pestañas, lo de admin solo con P
     assert.deepEqual(r.contraido, { tabs: [], pagina: 'ventas', barra: false, grupo: null }, 'al contraer se queda en la pantalla actual');
     assert.deepEqual(r.deposito, { tabs: ['scanner', 'stock', 'mapa', 'traslados', 'sectores'], barra: true });
     assert.deepEqual(r.analisis, ['ranking', 'promos', 'import'], 'Promos MeLi va en Análisis');
-    assert.equal(r.alAvisar.grupo, 'comunicacion'); assert.deepEqual(r.alAvisar.tabs, ['mensajes', 'solicitudes', 'historial'], 'Solicitudes va en Comunicación');
+    assert.equal(r.alAvisar.grupo, 'comunicacion'); assert.deepEqual(r.alAvisar.tabs, ['mensajes', 'solicitudes'], 'Comunicación: Mensajes y Solicitudes (Historial ahora está en Stock › Movimientos)');
     assert.equal(r.g2.length, 5);
     assert.deepEqual(r.adminTabs.sort(), ['alertas', 'empleados']);
     assert.deepEqual(r.ventasAdmin, ['ventas', 'planilla', 'meli']);
     assert.deepEqual(r.analisisAdmin, ['ranking', 'promos', 'auditoria', 'import']);
     assert.deepEqual(r.depositoAdmin, ['scanner', 'stock', 'mapa', 'traslados', 'sectores', 'deposito']);
-    assert.deepEqual(r.opciones, ['scanner', 'stock', 'mapa', 'traslados', 'sectores', 'ventas', 'planilla', 'mensajes', 'solicitudes', 'historial', 'ranking', 'promos', 'import']);
+    assert.deepEqual(r.opciones, ['scanner', 'stock', 'mapa', 'traslados', 'sectores', 'ventas', 'planilla', 'mensajes', 'solicitudes', 'ranking', 'promos', 'import']);
     assert.deepEqual(r.etiquetaVentas, ['🛒 Ventas Local', '🛍️ Ventas MeLi']);
     assert.deepEqual(r.sinNada, { guardado: null, abierto: true });
     assert.deepEqual(r.guardadoCaja, ['ventas']);
