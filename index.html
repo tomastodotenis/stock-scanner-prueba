@@ -17,10 +17,10 @@
   <meta name="application-name" content="Tomidoo" />
   <meta name="apple-mobile-web-app-title" content="Tomidoo" />
   <script src="avisos.js?v=1" defer></script>
-  <script src="planilla.js?v=1" defer></script>
-  <script src="deposito.js?v=1" defer></script>
-  <script src="operador.js?v=1" defer></script>
-  <script src="menu.js?v=6" defer></script>
+  <script src="planilla.js?v=7" defer></script>
+  <script src="deposito.js?v=2" defer></script>
+  <script src="operador.js?v=3" defer></script>
+  <script src="menu.js?v=7" defer></script>
   <script src="mensajes.js?v=1" defer></script>
   <script src="llamadas.js?v=6" defer></script>
   <script src="salud.js?v=1" defer></script>
@@ -257,6 +257,7 @@
     .rqty{min-width:44px;font-size:.95rem;}
     .rqty::before{content:"✓ ";font-weight:800;}
     .rqty.zero::before{content:"✕ ";}
+    #planillaList .rqty::before{content:none;} /* en Planilla el ✓ confundía: parecía "ya juntado" */
     .alert-badge::before{content:"▲";font-size:.6rem;}
     .stbl-row{min-height:48px;}
     .stk{grid-template-columns:minmax(0,1fr) 128px 56px 84px 124px;column-gap:8px;}
@@ -1182,7 +1183,8 @@
     <div style="padding:13px 15px;display:flex;flex-direction:column;gap:11px;">
       <div class="stabs">
         <div class="stab active" data-vsub="planilla" onclick="vmSub('planilla')">📄 Planilla</div>
-        <div class="stab" data-vsub="ventas" id="stabVentas" onclick="vmSub('ventas')">🛒 Para preparar</div>
+        <div class="stab" data-vsub="ventas" id="stabVentas" onclick="vmSub('ventas')">🛒 Listas para despachar</div>
+        <div class="stab" data-vsub="despachadas" id="stabDesp" onclick="vmSub('despachadas')">🚚 Despachadas</div>
       </div>
       <div id="vmsub-planilla" style="display:flex;flex-direction:column;gap:11px;">
 
@@ -1205,23 +1207,9 @@
       <div class="ist" id="planillaStatus"></div>
 
       <!-- Stats -->
-      <div style="display:none;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;" id="planillaStats">
-        <div class="card" style="padding:10px;text-align:center;">
-          <div style="font-size:1.3rem;font-weight:700;color:var(--accent-text);" id="planillaTotalUnid">0</div>
-          <div style="font-size:.68rem;color:var(--muted);">Unidades</div>
-        </div>
-        <div class="card" style="padding:10px;text-align:center;">
-          <div style="font-size:1.3rem;font-weight:700;color:var(--accent-text);" id="planillaTotalFilas">0</div>
-          <div style="font-size:.68rem;color:var(--muted);">Ventas</div>
-        </div>
-        <div class="card" style="padding:10px;text-align:center;">
-          <div style="font-size:1.3rem;font-weight:700;color:var(--danger);" id="planillaSinUbicar">0</div>
-          <div style="font-size:.68rem;color:var(--muted);" id="planillaSinUbicarLabel">Sin ubicar</div>
-        </div>
-        <div class="card" style="padding:10px;text-align:center;">
-          <div style="font-size:1.3rem;font-weight:700;color:var(--ok-text);" id="planillaJuntadas">0</div>
-          <div style="font-size:.68rem;color:var(--muted);">Juntadas</div>
-        </div>
+      <div id="planillaDias" style="display:none;gap:6px;flex-wrap:wrap;"></div>
+      <div style="display:none;font-size:.82rem;color:var(--muted);" id="planillaStats">
+        <b style="color:var(--accent-text);" id="planillaTotalUnid">0</b> unidades · <b style="color:var(--accent-text);" id="planillaTotalFilas">0</b> ventas<span id="planillaTileSin" style="display:none;"> · <b style="color:var(--accent-text);" id="planillaSinUbicar">0</b> <span id="planillaSinUbicarLabel">A buscar</span></span>
       </div>
 
       <!-- Escanear para ir marcando lo que ya se juntó -->
@@ -1250,7 +1238,7 @@
         </select>
       </div>
       <div style="display:none;gap:8px;" id="planillaActions">
-        <button class="btn btn-primary btn-sm" onclick="imprimirPlanilla()" style="flex:1;justify-content:center;">🖨️ Imprimir</button>
+        <button class="btn btn-primary btn-sm" id="planillaBtnImprimir" onclick="imprimirPlanilla()" style="flex:1;justify-content:center;">🖨️ Imprimir</button>
         <label style="display:flex;align-items:center;gap:5px;font-size:.74rem;color:var(--muted);flex:none;"><input type="checkbox" id="planillaImpSoloDep" /> Imprimir solo el depósito elegido</label>
         <button class="btn btn-ghost btn-sm" onclick="exportPlanillaXLSX()" style="flex:1;justify-content:center;">⬇️ Excel</button>
         <button class="btn btn-ghost btn-sm" onclick="exportPlanillaCSV()" style="flex:1;justify-content:center;">⬇️ CSV (Google Sheets)</button>
@@ -1275,8 +1263,8 @@
       </div>
       <div id="sub-ventas" style="display:none;" class="stbl">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;font-size:.74rem;color:var(--muted);border-bottom:1px solid var(--border);">
-          <span>Lo que se vendió en MeLi y se descontó de la app (últimos 3 días), con el sector donde estaba.</span>
-          <label style="display:flex;align-items:center;gap:5px;white-space:nowrap;"><input type="checkbox" id="vmVerPrep" onchange="vmRender()"> Ver preparados</label>
+          <span id="vmAyuda">Ventas con la etiqueta ya impresa en MeLi, con el sector donde está cada producto.</span>
+          <button class="btn btn-ghost btn-sm" onclick="vmActualizar()" title="Actualizar desde MeLi">🔄</button>
         </div>
         <div style="display:flex;gap:7px;padding:8px 12px;border-bottom:1px solid var(--border);">
           <input type="search" id="vmBuscar" class="inp" placeholder="Buscar producto, SKU, código, sector o Nº de venta..." autocomplete="off" oninput="vmRender()" />
@@ -1574,7 +1562,7 @@ window.toggleTema=function(){
   aplicarTema(t);
 };
 aplicarTema(document.documentElement.getAttribute('data-theme')||'oscuro');
-const APP_BUILD = '2026120178';
+const APP_BUILD = '2026120180';
 async function checkForUpdate(){
   try{
     const res = await fetch(location.pathname + '?_v=' + Date.now(), { cache: 'no-store' });
@@ -1617,7 +1605,11 @@ function getSectores(){ return depActivo ? (sectoresDB[depActivo]||{}) : {}; }
 function getSectorMap(){ return depActivo ? (sectorMapDB[depActivo]||{}) : {}; }
 // Sector donde se dejan los productos de "último": uno por depósito, lo marca el admin con la ⭐ en la lista de sectores.
 let sectorUnicoDB={}; // depId -> id del sector
-function getSectorUnico(){ const id=depActivo&&sectorUnicoDB[depActivo]; const s=id&&getSectores()[id]; return s||null; }
+// Puede haber varios sectores de únicos por depósito (se guardan como lista; antes era uno solo, y ese valor viejo se sigue entendiendo).
+function unicoIds(dep){ const v=sectorUnicoDB[dep]; return Array.isArray(v)?v:(v?[v]:[]); }
+function getSectoresUnicos(){ const secs=getSectores(); return depActivo?unicoIds(depActivo).map(id=>secs[id]).filter(Boolean):[]; }
+// Destino del modo Único: el único que hay, o —si hay varios— el sector activo cuando es uno de ellos.
+function getSectorUnico(){ const us=getSectoresUnicos(); if(!us.length)return null; if(us.length===1)return us[0]; return us.find(s=>s.id===sectorActivo)||null; }
 function setStockVal(key,val){ if(!depActivo)return; if(!stockDB[depActivo])stockDB[depActivo]={}; if(val<=0)delete stockDB[depActivo][key]; else stockDB[depActivo][key]=val; }
 // Nunca descartar stock por falta de catálogo: si el código no está, se usa una ficha provisoria visible.
 function entryOrFallback(key){
@@ -1727,7 +1719,7 @@ async function fbSaveAlertasConfig(){
 }
 async function fbSaveSectores(){
   if(!currentUser||!depActivo)return;
-  try{const{db,doc,setDoc}=fb();await setDoc(doc(db,'config','sectores_'+depActivo),{sectores:sectoresDB[depActivo]||{},unico:sectorUnicoDB[depActivo]||'',upd:new Date().toISOString()});}catch(e){console.error(e);}
+  try{const{db,doc,setDoc}=fb();await setDoc(doc(db,'config','sectores_'+depActivo),{sectores:sectoresDB[depActivo]||{},unico:unicoIds(depActivo)[0]||'',unicos:unicoIds(depActivo),upd:new Date().toISOString()});}catch(e){console.error(e);}
 }
 async function fbSaveMapa(depId,avisar){
   depId=depId||depActivo;
@@ -1919,7 +1911,7 @@ async function fbLoad(){
       if(ss.exists()){delete stockBase[depId];aplicarStockServidor(depId,ss.data());}
       else{stockDB[depId]={};sectorMapDB[depId]={};stockBase[depId]={};sectorBase[depId]={};}
       const sc=await getDoc(doc(db,'config','sectores_'+depId));
-      if(sc.exists()){sectoresDB[depId]=sc.data().sectores||{};sectorUnicoDB[depId]=sc.data().unico||'';}
+      if(sc.exists()){sectoresDB[depId]=sc.data().sectores||{};{const d0=sc.data();sectorUnicoDB[depId]=Array.isArray(d0.unicos)?d0.unicos:(d0.unico?[d0.unico]:[]);}}
       else sectoresDB[depId]={};
       const mc=await getDoc(doc(db,'config','mapa_'+depId));
       mapaDB[depId]=(mc.exists()&&Array.isArray(mc.data().modulos))?mc.data().modulos:[];
@@ -2272,7 +2264,7 @@ window.switchTab=function(name){
   if(name==='traslados'){updateTrasladoSels();resetTraslado();}
   if(name==='promos')renderPromos();
   if(name==='ranking'){loadRanking();}
-  if(name==='planilla'){renderPlanilla();vmRender();}
+  if(name==='planilla'){renderPlanilla();vmRender();if(window.Planilla)window.Planilla.refrescar();}
   if(name==='auditoria')renderAuditoria();
   if(name==='meli')renderMeliTab();
   if(name==='deposito')renderDeposito();
@@ -2288,11 +2280,18 @@ function switchSub(name){
   if(name==='movs')renderMovList();
 }
 // Ventas MeLi: dos partes, la Planilla de búsqueda y lo vendido para preparar.
+let vmModo='ventas';
 window.vmSub=function(name){
   document.querySelectorAll('.stab[data-vsub]').forEach(t=>t.classList.toggle('active',t.dataset.vsub===name));
   const pl=document.getElementById('vmsub-planilla');if(pl)pl.style.display=name==='planilla'?'flex':'none';
-  const sv=document.getElementById('sub-ventas');if(sv)sv.style.display=name==='ventas'?'':'none';
-  if(name==='ventas')vmRender();
+  const sv=document.getElementById('sub-ventas');if(sv)sv.style.display=name==='planilla'?'none':'';
+  if(name!=='planilla'){
+    vmModo=name;
+    const ay=document.getElementById('vmAyuda');
+    if(ay)ay.textContent=name==='despachadas'?'Ventas que la colecta o el correo ya escaneó (en camino), de los últimos 3 días.':'Ventas con la etiqueta ya impresa en MeLi, con el sector donde está cada producto.';
+    vmRender();
+  }
+  if(window.Planilla)window.Planilla.refrescar(); // al entrar se actualiza solo (máx. 1 vez por minuto)
 };
 
 // ── IndexedDB (catálogo grande; localStorage tiene poco espacio) ──
@@ -2459,7 +2458,7 @@ async function processCode(rawCode,fromCam){
   if(entry){
     const key=entry.canonical;
     if(modoScan==='unico'){
-      if(!getSectorUnico()){
+      if(!getSectoresUnicos().length){
         re.style.display='block';re.className='scan-result notfound';
         rh.textContent='⚠️ Falta el sector de únicos';
         rb.innerHTML='<div class="pmeta">El admin tiene que marcar con la estrella ⭐, en la lista de Sectores, cuál es el sector de únicos de este depósito.</div>';
@@ -2473,6 +2472,7 @@ async function processCode(rawCode,fromCam){
         rb.innerHTML=`<div class="pname">${escHtml(entry.name)}</div><div class="pmeta">${entry.talle?'Talle: <b>'+escHtml(entry.talle)+'</b> · ':''}Tiene <b>${q}</b> unidad(es) en ${escHtml(depositos[depActivo]?.nombre||'')}. Los únicos son los de 1 sola unidad.</div><button class="btn btn-ghost btn-sm" style="margin-top:8px;" onclick="enviarAUnicoIgual()">Enviar igual</button>`;
         playBeep(false);vibrateDevice(false);flashScr(false);return;
       }
+      if(!getSectorUnico()){mostrarElegirUnico(entry,key);return;}
       enviarAUnicoYMostrar(entry,key);return;
     }
     const esSalida=modoScan==='salida';
@@ -2572,17 +2572,37 @@ async function processCode(rawCode,fromCam){
 }
 
 function unicoDescripcion(){
-  const u=getSectorUnico();
-  if(!u)return '⭐ Falta definir el sector de únicos: el admin lo marca con la estrella en la lista de Sectores';
-  const stk=getStock(),sm=getSectorMap();
-  const faltan=Object.keys(stk).filter(k=>stk[k]===1&&sm[k]!==u.id).length;
-  return `⭐ Cada scan envía el producto al sector "${u.nombre}" (no cambia el stock). Hay ${faltan} producto(s) con 1 sola unidad fuera de ese sector.`;
+  const us=getSectoresUnicos();
+  if(!us.length)return '⭐ Falta definir el sector de únicos: el admin lo marca con la estrella en la lista de Sectores';
+  const stk=getStock(),sm=getSectorMap(),ids=new Set(us.map(x=>x.id));
+  const faltan=Object.keys(stk).filter(k=>stk[k]===1&&!ids.has(sm[k])).length;
+  if(us.length===1)return `⭐ Cada scan envía el producto al sector "${us[0].nombre}" (no cambia el stock). Hay ${faltan} producto(s) con 1 sola unidad fuera de ese sector.`;
+  const act=getSectorUnico();
+  return `⭐ Sectores de únicos: ${us.map(x=>x.nombre).join(', ')}. ${act?`Los scans van a "${act.nombre}" (el sector activo).`:'Al escanear te pregunto a cuál va.'} Hay ${faltan} producto(s) con 1 sola unidad fuera de esos sectores.`;
 }
+// Con varios sectores de únicos y ninguno activo: se elige a cuál va (y queda como sector activo para los próximos).
+function mostrarElegirUnico(entry,key){
+  unicoPend={entry,key};
+  const re=document.getElementById('scanResult'),rh=document.getElementById('srh'),rb=document.getElementById('srb');
+  re.style.display='block';re.className='scan-result notfound';
+  rh.textContent='⭐ ¿A qué sector de únicos va?';
+  rb.innerHTML=`<div class="pname">${escHtml(entry.name)}</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">${getSectoresUnicos().map(u=>`<button class="btn btn-primary btn-sm" onclick="elegirUnico('${u.id}')">⭐ ${escHtml(u.nombre)}</button>`).join('')}</div>`;
+  playBeep(false);vibrateDevice(false);
+}
+window.elegirUnico=function(id){
+  if(!unicoPend)return;
+  sectorActivo=id;
+  const sel=document.getElementById('secActivoSel');if(sel)sel.value=id;
+  updateSecBadge();
+  enviarAUnicoYMostrar(unicoPend.entry,unicoPend.key);
+};
 window.setSectorUnico=async function(id){
   if(!isAdmin){showToast('Solo el administrador puede hacer esto','err');return;}
-  sectorUnicoDB[depActivo]=sectorUnicoDB[depActivo]===id?'':id;
+  const lista=unicoIds(depActivo).slice(),i=lista.indexOf(id);
+  if(i>=0)lista.splice(i,1);else lista.push(id);
+  sectorUnicoDB[depActivo]=lista;
   await fbSaveSectores();renderSectores();
-  showToast(sectorUnicoDB[depActivo]?'⭐ Sector de únicos definido':'Se quitó el sector de únicos','ok');
+  showToast(i>=0?'Se quitó de los sectores de únicos':'⭐ Sector de únicos definido','ok');
 };
 // Modo Único: mueve el producto al sector de únicos (solo el sector; el stock no se toca).
 function enviarAUnicoYMostrar(entry,key){
@@ -2601,7 +2621,7 @@ function enviarAUnicoYMostrar(entry,key){
   unicoPend=null;
 }
 let unicoPend=null;
-window.enviarAUnicoIgual=function(){if(unicoPend)enviarAUnicoYMostrar(unicoPend.entry,unicoPend.key);};
+window.enviarAUnicoIgual=function(){if(!unicoPend)return;if(getSectorUnico())enviarAUnicoYMostrar(unicoPend.entry,unicoPend.key);else mostrarElegirUnico(unicoPend.entry,unicoPend.key);};
 window.setModo=function(modo){
   modoScan=modo;
   const descs={entrada:'Cada scan suma al stock (1, o la cantidad que pongas)',consulta:'Solo consulta — no modifica el stock',salida:'Cada scan resta del stock (1, o la cantidad que pongas)',unico:unicoDescripcion()};
@@ -3154,7 +3174,7 @@ window.eliminarSector=async function(id){
   const sm=sectorMapDB[depActivo]||{};
   Object.keys(sm).forEach(k=>{if(sm[k]===id)delete sm[k];});
   delete sectoresDB[depActivo][id];
-  if(sectorUnicoDB[depActivo]===id)sectorUnicoDB[depActivo]='';
+  if(unicoIds(depActivo).includes(id))sectorUnicoDB[depActivo]=unicoIds(depActivo).filter(x=>x!==id);
   if(sectorActivo===id){sectorActivo=null;updateSecBadge();}
   await fbSaveSectores();await fbSaveStock();
   renderSectores();updateSecSelects();updateTrasladoSels();showToast('Sector eliminado','ok');
@@ -3241,8 +3261,8 @@ function renderSectores(){
   if(!lista.length){l.innerHTML='<div class="empty"><div class="icon">🔎</div><p>No hay sectores que coincidan con la búsqueda.</p></div>';return;}
   l.innerHTML=lista.map(s=>`
     <div class="sec-row">
-      <div style="flex:1;"><div class="sec-name">📍 ${s.nombre}${sectorUnicoDB[depActivo]===s.id?' <span style="font-size:.72rem;color:var(--amber-text);">⭐ Sector de únicos</span>':''}</div><div class="sec-meta">${s.codigo} · ${cnt[s.id]||0} productos</div></div>
-      ${isAdmin?`<button class="btn btn-ghost btn-sm" onclick="setSectorUnico('${s.id}')" title="${sectorUnicoDB[depActivo]===s.id?'Quitar como sector de únicos':'Usar como sector de únicos'}">${sectorUnicoDB[depActivo]===s.id?'⭐':'☆'}</button>`:''}
+      <div style="flex:1;"><div class="sec-name">📍 ${s.nombre}${unicoIds(depActivo).includes(s.id)?' <span style="font-size:.72rem;color:var(--amber-text);">⭐ Sector de únicos</span>':''}</div><div class="sec-meta">${s.codigo} · ${cnt[s.id]||0} productos</div></div>
+      ${isAdmin?`<button class="btn btn-ghost btn-sm" onclick="setSectorUnico('${s.id}')" title="${unicoIds(depActivo).includes(s.id)?'Quitar como sector de únicos':'Usar como sector de únicos'}">${unicoIds(depActivo).includes(s.id)?'⭐':'☆'}</button>`:''}
       <button class="btn btn-ghost btn-sm" onclick="verSector('${s.id}')">Ver</button>
       ${isAdmin?`<button class="btn btn-ghost btn-sm" onclick="imprimirCarteles('${s.id}')" title="Imprimir cartel">🖨️</button>`:''}
       <button class="btn btn-ghost btn-sm" onclick="editarSector('${s.id}')">✏️</button>
@@ -6907,116 +6927,67 @@ function solRecibidasPendientes(){return Object.values(solDB).filter(x=>x.depPro
 // ── VENTAS MELI PARA PREPARAR ──
 // El Worker descuenta del depósito (Soler) cada venta de MeLi y la anota en ventasMeli/{orden}.
 // Acá se muestran esas ventas aunque el producto haya quedado en 0 (y por eso ya no figure en "Saldo actual").
-let vmDB={}, unsubVentasMeli=null;
-const VM_DIAS=3;
-function fbListenVentasMeli(){
-  stopVentasMeli();
-  try{
-    const{db,collection,query,orderBy,limit,onSnapshot}=fb();
-    unsubVentasMeli=onSnapshot(query(collection(db,'ventasMeli'),orderBy('fecha','desc'),limit(40)),snap=>{
-      snap.docChanges().forEach(ch=>{
-        if(ch.type==='removed'){delete vmDB[ch.doc.id];return;}
-        vmDB[ch.doc.id]={id:ch.doc.id,...ch.doc.data()};
-      });
-      vmActualizarBadge();
-      vmRender();
-    });
-  }catch(e){console.error(e);}
+// Ya no se lee ventasMeli de Firestore: las listas salen de lo que MeLi informa (Planilla.listas / Planilla.despachadas).
+function fbListenVentasMeli(){}
+function stopVentasMeli(){vmActualizarBadge();}
+function vmFilas(modo){
+  if(!window.Planilla)return [];
+  const src=(modo||vmModo)==='despachadas'?window.Planilla.despachadas():window.Planilla.listas();
+  return src.map(r=>({orderId:r.ventaId||'',sku:r.sku,titulo:r.titulo,qty:Number(r.unidades)||1,fecha:r.fecha||'',despacho:r.despacho||null}));
 }
-function stopVentasMeli(){
-  try{if(unsubVentasMeli)unsubVentasMeli();}catch(e){}
-  unsubVentasMeli=null;vmDB={};vmActualizarBadge();
-}
-// Una fila por producto vendido (y por renglón sin SKU), solo de ventas aplicadas, no canceladas y de los últimos días.
-function vmFilas(){
-  const desde=Date.now()-VM_DIAS*86400000, out=[];
-  Object.values(vmDB).forEach(v=>{
-    if(!v.aplicado||v.revertida)return;
-    const t=Date.parse(v.fecha||'');
-    if(!t||t<desde)return;
-    const prep=v.preparados||{};
-    (v.items||[]).forEach((it,i)=>out.push({vid:v.id,idx:String(i),t,orderId:v.orderId,depId:v.depId,it,sinSku:false,prep:!!prep[i]}));
-    (v.sin_sku||[]).forEach((it,i)=>out.push({vid:v.id,idx:'s'+i,t,orderId:v.orderId,depId:v.depId,it,sinSku:true,prep:!!prep['s'+i]}));
-  });
-  out.sort((a,b)=>(a.prep-b.prep)||(b.t-a.t));
-  return out;
-}
-function vmActualizarBadge(){
-  const n=vmFilas().filter(f=>!f.prep).length;
+window.vmActualizarBadge=function(){
+  const n=vmFilas('ventas').length, d=vmFilas('despachadas').length;
   const tab=document.querySelector('.tab[data-tab="planilla"]');
   if(tab)tab.textContent=n?`🛍️ Ventas MeLi (${n})`:'🛍️ Ventas MeLi';
   const st=document.getElementById('stabVentas');
-  if(st)st.textContent=n?`🛒 Para preparar (${n})`:'🛒 Para preparar';
+  if(st)st.textContent=n?`🛒 Listas para despachar (${n})`:'🛒 Listas para despachar';
+  const sd=document.getElementById('stabDesp');
+  if(sd)sd.textContent=d?`🚚 Despachadas (${d})`:'🚚 Despachadas';
+};
+// Sector donde está el producto (en cualquier depósito): se busca por el código del catálogo, no por stock.
+function vmUbicacion(f){
+  const e=catalog[f.sku]||null, key=e?e.canonical:f.sku;
+  for(const depId of Object.keys(sectorMapDB||{})){
+    const secId=(sectorMapDB[depId]||{})[key];
+    const sec=secId&&(sectoresDB[depId]||{})[secId];
+    if(sec)return {dep:(depositos[depId]&&depositos[depId].nombre)||'',sector:String(sec.nombre).toUpperCase()};
+  }
+  return null;
 }
 function vmFilaHtml(f){
-  const it=f.it, fecha=new Date(f.t).toLocaleString('es-AR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
-  const dep=(depositos[f.depId]&&depositos[f.depId].nombre)||'Soler';
-  let titulo,detalle,aviso='';
-  if(f.sinSku){
-    titulo=it.titulo||'(publicación sin SKU)';
-    detalle=`Vendió ${it.qty||'?'} · sin SKU en MeLi: buscalo a mano`;
-  }else{
-    const key=it.key||it.sku;
-    const e=catalog[key]||catalog[it.sku];
-    titulo=e?e.name:(it.sku||key);
-    const talle=e&&e.talle?` · Talle ${_esc(e.talle)}`:'';
-    const secId=it.sector||((sectorMapDB[f.depId]||{})[key]||'');
-    const sec=secId&&(sectoresDB[f.depId]||{})[secId]?String(sectoresDB[f.depId][secId].nombre).toUpperCase():'';
-    if(it.estado==='sin_stock_en_app'){
-      detalle=`Vendió ${it.qty}${talle} · no había stock en ${_esc(dep)}: buscalo en otro depósito`;
-    }else{
-      const desc=(Number(it.antes)||0)-(Number(it.despues)||0);
-      const parcial=it.estado==='parcial'?` · había ${it.antes}, faltan ${it.qty-desc}`:'';
-      detalle=`Vendió ${it.qty}${talle} · ${_esc(dep)}${sec?' · Sector '+_esc(sec):''}${parcial}`;
-      if((Number(it.despues)||0)===0)aviso=' <b>· AGOTADO</b>';
-      else detalle+=` · quedan ${it.despues}`;
-    }
-  }
-  const btn=f.prep
-    ?`<span style="color:var(--muted);font-size:.7rem;">✔ preparado</span>`
-    :`<button class="btn btn-ghost btn-sm" onclick="vmMarcar('${f.vid}','${f.idx}')">✔ Preparado</button>`;
-  return `<div class="stbl-row" style="grid-template-columns:1fr auto;${f.prep?'opacity:.55;':''}">
+  const e=catalog[f.sku]||null;
+  const titulo=e?e.name:(f.titulo||f.sku||'(sin SKU)');
+  const talle=e&&e.talle?` · Talle ${_esc(e.talle)}`:'';
+  const ub=vmUbicacion(f);
+  const donde=ub?` · ${_esc(ub.dep)}${ub.dep?' · ':''}Sector ${_esc(ub.sector)}`:' · sin sector asignado';
+  const fecha=f.fecha?new Date(f.fecha).toLocaleString('es-AR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
+  const link=f.orderId?`<a href="https://www.mercadolibre.com.ar/ventas/${encodeURIComponent(f.orderId)}/detalle" target="_blank" rel="noopener" style="color:var(--blue-text);text-decoration:none;">${_esc(f.orderId)}</a>`:'';
+  return `<div class="stbl-row" style="grid-template-columns:1fr;">
     <div><div class="rname">${_esc(titulo)}</div>
-    <div class="rsku" style="font-family:inherit;">${detalle}${aviso}</div>
-    <div class="rsku">${_esc(fecha)} · orden ${_esc(f.orderId||'')}</div></div>
-    <div>${btn}</div></div>`;
+    <div class="rsku" style="font-family:inherit;">Vendió ${f.qty}${talle}${vmModo==='despachadas'?'':donde}</div>
+    <div class="rsku">${_esc(fecha)}${fecha&&link?' · ':''}${link?'orden '+link:''}</div></div></div>`;
 }
 window.vmRender=function(){
   const box=document.getElementById('vmList');
   if(!box||document.getElementById('sub-ventas')?.style.display==='none')return;
-  const ver=!!document.getElementById('vmVerPrep')?.checked;
   const q=vmNorm(document.getElementById('vmBuscar')?.value||'');
-  // Con algo escrito en el buscador también se buscan los ya preparados
-  const filas=vmFilas().filter(f=>q?vmCoincide(f,q):(ver||!f.prep));
-  box.innerHTML=filas.length?filas.map(vmFilaHtml).join(''):(q?'<div class="empty"><div class="icon">🔍</div><p>Ninguna venta coincide con la búsqueda.</p></div>':'<div class="empty"><div class="icon">🛒</div><p>No hay ventas de MeLi para preparar.</p></div>');
+  const todas=vmFilas();
+  const filas=todas.filter(f=>!q||vmCoincide(f,q));
+  const vacio=vmModo==='despachadas'?'Todavía no hay ventas despachadas.':'No hay ventas listas para despachar.';
+  box.innerHTML=filas.length?filas.map(vmFilaHtml).join(''):(q?'<div class="empty"><div class="icon">🔍</div><p>Ninguna venta coincide con la búsqueda.</p></div>':`<div class="empty"><div class="icon">${vmModo==='despachadas'?'🚚':'🛒'}</div><p>${vacio}</p></div>`);
 };
-function vmNorm(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();}
+function vmNorm(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').trim();}
 function vmCoincide(f,q){
-  const it=f.it||{}, key=it.key||it.sku||'', e=catalog[key]||catalog[it.sku]||null;
+  const key=f.sku||'', e=catalog[key]||null;
   const qc=String(document.getElementById('vmBuscar')?.value||'').trim();
   const ec=qc&&catalog[qc]; // si es un código de barras escaneado, se compara por producto exacto
-  if(ec&&!f.sinSku&&(ec.canonical===key||(ec.sku&&ec.sku===it.sku)))return true;
-  const secId=it.sector||((sectorMapDB[f.depId]||{})[key]||'');
-  const sec=secId&&(sectoresDB[f.depId]||{})[secId]?sectoresDB[f.depId][secId].nombre:'';
-  const texto=vmNorm([it.titulo,e&&e.name,e&&e.talle,e&&e.barcode,it.sku,key,sec,f.orderId].filter(Boolean).join(' '));
+  if(ec&&e&&(ec.canonical===e.canonical))return true;
+  const ub=vmUbicacion(f);
+  const texto=vmNorm([f.titulo,e&&e.name,e&&e.talle,e&&e.barcode,key,ub&&ub.sector,f.orderId].filter(Boolean).join(' '));
   return q.split(/\s+/).every(p=>texto.includes(p));
 }
 window.vmBuscarCodigo=function(code){const i=document.getElementById('vmBuscar');if(i){i.value=String(code||'').trim();vmRender();}};
-window.vmMarcar=async function(vid,idx){
-  const v=vmDB[vid];if(!v)return;
-  const marca={por:getDisplayName(),en:new Date().toISOString()};
-  v.preparados=Object.assign({},v.preparados,{[idx]:marca}); // optimista
-  vmActualizarBadge();vmRender();
-  try{
-    const{db,doc,setDoc}=fb();
-    await setDoc(doc(db,'ventasMeli',vid),{preparados:{[idx]:marca}},{merge:true});
-  }catch(e){
-    console.error(e);
-    if(v.preparados)delete v.preparados[idx];
-    vmActualizarBadge();vmRender();
-    showToast('No se pudo marcar como preparado','err');
-  }
-};
+window.vmActualizar=function(){if(window.Planilla)window.Planilla.refrescar(true);};
 
 function fbListenSolicitudes(){
   stopSolicitudes();
@@ -7243,6 +7214,7 @@ function solRenderDetalle(){
   }else if(soyPide&&sol.estado==='pendiente'){
     acciones='<button class="btn btn-danger btn-sm" onclick="solCancelar()" style="justify-content:center;">Cancelar mi pedido</button>';
   }
+  if(isAdmin)acciones+='<button class="btn btn-ghost btn-sm" onclick="solEliminar()" style="justify-content:center;color:var(--danger);">🗑 Eliminar solicitud (solo admin)</button>';
   box.innerHTML=`<button class="btn btn-ghost btn-sm" onclick="solVolver()" style="justify-content:center;">← Volver</button>
     <div class="card" style="padding:11px 13px;">
       <div style="font-weight:700;">${_esc(sol.depPideNombre||solNombreDep(sol.depPide))} → ${_esc(sol.depProveeNombre||solNombreDep(sol.depProvee))}</div>
@@ -7275,6 +7247,21 @@ window.solCancelar=async function(){
     await solActualizar(solDetalleId,{estado:'cancelada',cerradoEn:new Date().toISOString()});
     showToast('Pedido cancelado','ok');
   }catch(e){console.error(e);showToast('No se pudo cancelar','err');}
+};
+// Borra el registro de la solicitud (solo admin). NO toca el stock: si el envío ya se confirmó, las unidades siguen en el depósito destino.
+window.solEliminar=async function(){
+  if(!isAdmin){showToast('Solo el admin puede eliminar solicitudes','err');return;}
+  const sol=solDB[solDetalleId];if(!sol)return;
+  const movio=sol.estado==='enviada'||sol.estado==='parcial';
+  const aviso=movio?'\n\nOJO: este envío ya movió stock. Eliminar la solicitud NO devuelve las unidades; si hace falta, hacé un traslado de vuelta.':'';
+  if(!confirm(`¿Eliminar esta solicitud para siempre?${aviso}`))return;
+  try{
+    const{db,doc,deleteDoc}=fb();
+    await deleteDoc(doc(db,'solicitudes',sol.id));
+    delete solDB[sol.id];
+    showToast('Solicitud eliminada','ok');
+    solVolver();
+  }catch(e){console.error(e);logError('solicitud-eliminar',e&&e.message||String(e));showToast('No se pudo eliminar','err');}
 };
 window.solRechazar=function(){
   showTextPrompt('Motivo del rechazo (lo ve quien pidió):','',async motivo=>{

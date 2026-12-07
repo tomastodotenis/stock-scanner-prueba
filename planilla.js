@@ -4,8 +4,12 @@
   'use strict';
   let D = null;
   let planillaData = [];
+  let despachadasData = []; // ventas que MeLi ya marcó en camino (la colecta las escaneó): no van en la Planilla
+  let ultimaAct = 0;
   let unsubPlanilla = null;
   let montado = false;
+  let fDia = 'todos', fTipo = 'todos', diaElegido = false; // diaElegido: ya se aplicó el "Para hoy" inicial
+   // filtros: día de despacho (todos/hoy/manana/despues/sin) y tipo de envío
   const API = {};
   const L = n => (...a) => D[n](...a);
   const showToast = L('showToast'), flashScr = L('flashScr'), playBeep = L('playBeep'), vibrateDevice = L('vibrateDevice'),
@@ -17,7 +21,7 @@
   // Comparte la planilla entre todos los aparatos conectados (se sube desde la compu y se ve en el celu).
   API.guardar = async function () {
     if (!D.usuario()) return;
-    try { const { db, doc, setDoc } = D.fb(); await setDoc(doc(db, 'config', 'planilla'), { data: planillaData, upd: new Date().toISOString(), por: D.nombre() }); } catch (e) { console.error(e); }
+    try { const { db, doc, setDoc } = D.fb(); await setDoc(doc(db, 'config', 'planilla'), { data: planillaData, despachadas: despachadasData, upd: new Date().toISOString(), por: D.nombre() }); } catch (e) { console.error(e); }
   };
   function escuchar() {
     try {
@@ -26,6 +30,7 @@
       unsubPlanilla = onSnapshot(doc(db, 'config', 'planilla'), snap => {
         if (!snap.exists()) return;
         planillaData = snap.data().data || [];
+        despachadasData = snap.data().despachadas || [];
         API.render();
       });
     } catch (e) { console.error(e); }
@@ -117,27 +122,36 @@
   // Trae directo de la API de Mercado Libre los pedidos "listos para imprimir"
   // (vía el endpoint /ordenes/pendientes-imprimir del Worker meli-proxy), para
   // no depender de que alguien suba el Excel manual todos los días.
-  async function actualizarPendientesImprimir(){
+  async function actualizarPendientesImprimir(opts){
+    const auto=!!(opts&&opts.auto);
+    ultimaAct=Date.now();
     const st=document.getElementById('planillaStatus');
     st.style.display='block';st.className='ist';st.innerHTML='⏳ Consultando pedidos pendientes de imprimir en Mercado Libre...';
     try{
-      const res=await fetch(D.workerUrl+'/ordenes/pendientes-imprimir');
+      const res=await fetch(D.workerUrl+'/ordenes/pendientes-imprimir?despachadas=1');
       const data=await res.json();
       if(data.error){
         st.className='ist err';st.innerHTML=`❌ ${data.error}`;
         return;
       }
-      if(!data.pedidos||!data.pedidos.length){
-        st.className='ist err';st.innerHTML='❌ No hay pedidos pendientes de imprimir en este momento.';
+      const todos=data.pedidos||[];
+      const enCamino=todos.filter(p=>p.substatus==='shipped');
+      const pendientes=todos.filter(p=>p.substatus!=='shipped');
+      // Despachadas: solo se guardan los datos para mostrar (el sector se resuelve al dibujar)
+      despachadasData=enCamino.map(p=>({sku:String(p.sku||'').trim(),titulo:p.titulo||'',unidades:Number(p.cantidad)||1,ventaId:String(p.pack_id||p.order_id||''),shipmentId:p.shipment_id?String(p.shipment_id):null,fecha:p.fecha||''}));
+      if(!pendientes.length){
+        planillaData=[];
+        st.className='ist ok';st.innerHTML=`✅ No hay ventas pendientes en MeLi en este momento${enCamino.length?` · ${enCamino.length} despachadas`:''}`;
+        API.guardar();API.render();
         return;
       }
       const out=[];
       let pid=0;
-      data.pedidos.forEach(p=>{
+      pendientes.forEach(p=>{
         const sku=String(p.sku||'').trim();
         if(!sku)return; // sin SKU cargado en MeLi, no se puede ubicar
         const ub=ubicarSku(sku);
-        out.push({id:'p'+(pid++),unidades:Number(p.cantidad)||1,sku,titulo:p.titulo||'',variante:'',deposito:ub.deposito,sector:ub.sector,sinUbicar:ub.sinUbicar,depIds:ub.depIds,checked:false,salidaHecha:false,shipmentId:p.shipment_id?String(p.shipment_id):null,ventaId:String(p.pack_id||p.order_id||'')});
+        out.push({id:'p'+(pid++),unidades:Number(p.cantidad)||1,sku,titulo:p.titulo||'',variante:'',deposito:ub.deposito,sector:ub.sector,sinUbicar:ub.sinUbicar,depIds:ub.depIds,checked:false,salidaHecha:false,shipmentId:p.shipment_id?String(p.shipment_id):null,ventaId:String(p.pack_id||p.order_id||''),etiqueta:p.substatus==='printed'?'impresa':'por_imprimir',fecha:p.fecha||''});
       });
       if(!out.length){
         st.className='ist err';st.innerHTML='❌ Los pedidos pendientes no tienen SKU cargado en Mercado Libre.';
@@ -152,7 +166,7 @@
       let conservadas=0;
       out.forEach(r=>{
         const prev=(previas[clavePl(r)]||[]).shift();
-        if(prev){r.id=prev.id;r.checked=!!prev.checked;r.salidaHecha=!!prev.salidaHecha;r._conservada=true;idsUsados.add(r.id);conservadas++;}
+        if(prev){r.id=prev.id;r.checked=!!prev.checked;r.salidaHecha=!!prev.salidaHecha;if(prev.despacho)r.despacho=prev.despacho;r._conservada=true;idsUsados.add(r.id);conservadas++;}
       });
       let nid=0;
       out.forEach(r=>{
@@ -162,8 +176,9 @@
       });
       planillaData=out;
       st.className='ist ok';
-      st.innerHTML=`✅ <b>${out.length} ventas</b> en la lista · ${out.length-conservadas} nuevas · ${conservadas} ya estaban`;
-      showToast(`${out.length-conservadas} ventas nuevas (${conservadas} ya estaban)`,'ok');
+      const porImp=out.filter(r=>r.etiqueta==='por_imprimir').length;
+      st.innerHTML=`✅ <b>${out.length} ventas</b> en la lista (${porImp} por imprimir · ${out.length-porImp} listas para despachar) · ${out.length-conservadas} nuevas · ${conservadas} ya estaban`;
+      if(!auto)showToast(`${out.length-conservadas} ventas nuevas (${conservadas} ya estaban)`,'ok');
       API.guardar();
       const df=document.getElementById('planillaDepFilter');
       if(df)df.value='';
@@ -180,7 +195,7 @@
   async function planillaCargarDespachos(){
     const mi=++_planDespachoN;
     const st=document.getElementById('planillaStatus');
-    const ids=[...new Set(planillaData.map(r=>r.shipmentId).filter(Boolean))];
+    const ids=[...new Set(planillaData.filter(r=>!r.despacho).map(r=>r.shipmentId).filter(Boolean))]; // las que ya tienen fecha no se vuelven a pedir
     if(!ids.length)return;
     const tandas=[];for(let i=0;i<ids.length;i+=20)tandas.push(ids.slice(i,i+20));
     let hechas=0,cambios=false;
@@ -206,9 +221,13 @@
   
   // Devuelve las filas de la planilla que coinciden con el buscador y el depósito elegidos
   // (lo mismo que se ve en pantalla) — usado tanto para pintar la tabla como para exportar.
-  function planillaOrdenar(arr){
+  function planillaModoOrden(){
     const o=document.getElementById('planillaOrden')?.value||'';
-    if(!o)return arr;
+    if(o)return o;
+    return document.getElementById('planillaDepFilter')?.value?'sector':''; // con un depósito elegido, agrupa por sector
+  }
+  function planillaOrdenar(arr){
+    const o=planillaModoOrden();
     const col=window._planCol||(window._planCol=new Intl.Collator('es',{numeric:true,sensitivity:'base'}));
     const cmp=(a,b)=>col.compare(String(a||''),String(b||''));
     const sec=r=>r.sector&&r.sector!=='—'?r.sector:'\uffff'; // sin sector, al final
@@ -217,13 +236,35 @@
       dep_sector:(a,b)=>cmp(a.deposito||'\uffff',b.deposito||'\uffff')||cmp(sec(a),sec(b))||cmp(a.titulo,b.titulo),
       titulo:(a,b)=>cmp(a.titulo,b.titulo)||cmp(a.variante,b.variante)
     }[o];
-    return k?arr.slice().sort(k):arr;
+    const base=k?arr.slice().sort(k):arr;
+    // lo ya juntado va al final (tachado), lo que falta buscar queda arriba
+    return base.filter(r=>!r.checked).concat(base.filter(r=>r.checked));
+  }
+  // Cuándo hay que despacharla: 'hoy' incluye lo demorado (hay que sacarlo hoy a más tardar).
+  function diaDe(r){
+    const d=r.despacho; if(!d||!d.expected_date)return 'sin';
+    const tz={timeZone:'America/Argentina/Buenos_Aires'}, key=x=>new Date(x).toLocaleDateString('en-CA',tz);
+    const f=new Date(d.expected_date).getTime();
+    if(f<Date.now()||d.sla_status==='delayed'||key(f)===key(Date.now()))return 'hoy';
+    if(key(f)===key(Date.now()+864e5))return 'manana';
+    return 'despues';
+  }
+  // Tipo de envío, como en la pantalla "Envíos de hoy" de MeLi: colecta (cross_docking), flex (self_service) u otros (a acordar, etc.).
+  function tipoDe(r){
+    const t=r.despacho&&r.despacho.logistic_type;
+    return t==='cross_docking'?'colecta':t==='self_service'?'flex':'otros';
+  }
+  const enDia=r=>fDia==='todos'||diaDe(r)===fDia;
+  const enTipo=r=>fTipo==='todos'||tipoDe(r)===fTipo;
+  function planillaFiltroTxt(){
+    return [fDia!=='todos'?({hoy:'Para hoy',manana:'Mañana',despues:'Más adelante',sin:'Sin fecha'}[fDia]):'',fTipo!=='todos'?({colecta:'Colecta',flex:'Flex',otros:'Otros envíos'}[fTipo]):''].filter(Boolean).join(' · ');
   }
   function planillaFiltradas(ignorarDep){
     const q=normPlanilla(document.getElementById('planillaSearch')?.value||'');
     const depSel=ignorarDep?'':(document.getElementById('planillaDepFilter')?.value||'');
     return planillaOrdenar(planillaData.filter(r=>{
       if(depSel&&!(r.depIds||[]).includes(depSel))return false;
+      if(!enDia(r)||!enTipo(r))return false;
       if(!q)return true;
       return normPlanilla(r.sku).includes(q)||normPlanilla(r.titulo).includes(q)||normPlanilla(r.variante).includes(q);
     }));
@@ -258,7 +299,8 @@
   function planillaDespachoHTML(r){
     if(!r.ventaId&&!r.despacho)return '';
     const link=r.ventaId?`https://www.mercadolibre.com.ar/ventas/${encodeURIComponent(r.ventaId)}/detalle`:null;
-    const etiqueta=link?`<a href="${link}" target="_blank" rel="noopener" style="color:var(--blue-text);text-decoration:none;">🏷️ Etiqueta lista para imprimir</a>`:'🏷️ Etiqueta lista para imprimir';
+    const txtEt=r.etiqueta==='impresa'?'✅ Lista para despachar':'🏷️ Etiqueta por imprimir';
+    const etiqueta=link?`<a href="${link}" target="_blank" rel="noopener" style="color:var(--blue-text);text-decoration:none;">${txtEt}</a>`:txtEt;
     const d=r.despacho;
     let linea='';
     if(d&&d.expected_date){
@@ -281,45 +323,77 @@
   
   function renderPlanilla(){
     const hasData=planillaData.length>0;
-    document.getElementById('planillaStats').style.display=hasData?'grid':'none';
+    document.getElementById('planillaStats').style.display=hasData?'block':'none';
     document.getElementById('planillaScanWrap').style.display=hasData?'block':'none';
     document.getElementById('planillaSearchWrap').style.display=hasData?'flex':'none';
     document.getElementById('planillaActions').style.display=hasData?'flex':'none';
     document.getElementById('planillaTbl').style.display=hasData?'block':'none';
     document.getElementById('planillaEmpty').style.display=hasData?'none':'block';
+    const dd0=document.getElementById('planillaDias');if(dd0&&!hasData)dd0.style.display='none';
     if(!hasData)return;
   
+    if(!diaElegido){ // la primera vez abre en "Para hoy" si hay algo para hoy
+      diaElegido=true;
+      if(fDia==='todos'&&planillaData.some(r=>diaDe(r)==='hoy'))fDia='hoy';
+    }
     planillaPoblarDepFiltro();
     const filtered=planillaFiltradas();
     const depSel=document.getElementById('planillaDepFilter')?.value||'';
   
-    document.getElementById('planillaTotalUnid').textContent=planillaData.reduce((s,r)=>s+r.unidades,0).toLocaleString('es-AR');
-    document.getElementById('planillaTotalFilas').textContent=planillaData.length;
-    document.getElementById('planillaJuntadas').textContent=planillaData.filter(r=>r.checked).length;
-  
+    const alcance=planillaData.filter(r=>enDia(r)&&enTipo(r)); // los cuadritos cuentan lo del día y tipo elegidos
+    document.getElementById('planillaTotalUnid').textContent=alcance.reduce((s,r)=>s+r.unidades,0).toLocaleString('es-AR');
+    document.getElementById('planillaTotalFilas').textContent=alcance.length;
+    // Chips de día de despacho (solo los que tienen algo) y cuadritos que marcan el filtro activo
+    const nom={todos:'Todos',hoy:'Para hoy',manana:'Mañana',despues:'Más adelante',sin:'Sin fecha'};
+    const cuenta={todos:0,hoy:0,manana:0,despues:0,sin:0};
+    planillaData.filter(enTipo).forEach(r=>{cuenta.todos++;cuenta[diaDe(r)]++;});
+    const nomT={todos:'Todos los envíos',colecta:'🚚 Colecta',flex:'⚡ Flex',otros:'📦 Otros'};
+    const cuentaT={todos:0,colecta:0,flex:0,otros:0};
+    planillaData.filter(enDia).forEach(r=>{cuentaT.todos++;cuentaT[tipoDe(r)]++;});
+    const dd=document.getElementById('planillaDias');
+    if(dd){
+      dd.style.display='flex';
+      const btn=(fn,k,act,txt,n)=>`<button class="btn ${act?'btn-primary':'btn-ghost'} btn-sm" onclick="${fn}('${k}')">${txt} (${n})</button>`;
+      const dias=['todos','hoy','manana','despues','sin'];
+      const tipos=['colecta','flex','otros'];
+      dd.style.flexWrap='nowrap';dd.style.overflowX='auto';dd.style.paddingBottom='2px';
+      dd.innerHTML=dias.filter(k=>k==='todos'||cuenta[k]>0||fDia===k).map(k=>btn('planillaFiltroDia',k,fDia===k,nom[k],cuenta[k])).join('')
+        +'<span style="flex:none;width:1px;background:var(--border);margin:0 2px;"></span>'
+        +tipos.filter(k=>cuentaT[k]>0||fTipo===k).map(k=>btn('planillaFiltroTipo',k,fTipo===k,nomT[k],cuentaT[k])).join('');
+      dd.querySelectorAll('button').forEach(b=>{b.style.flex='none';b.style.whiteSpace='nowrap';});
+    }
+
     // El 3er cuadrito muestra "Sin ubicar" normalmente, pero si hay un depósito
     // elegido pasa a mostrar cuánto falta juntar (unidades pendientes) en ESE
     // depósito puntual — es el dato que sirve cuando vas a buscar en un lugar.
-    const sinUbicarTile=document.getElementById('planillaSinUbicar');
-    const sinUbicarLabel=document.getElementById('planillaSinUbicarLabel');
+    const aBuscarTile=document.getElementById('planillaSinUbicar');
+    const aBuscarLabel=document.getElementById('planillaSinUbicarLabel');
+    const aBuscarCard=document.getElementById('planillaTileSin');
     if(depSel){
       const depNombre=D.depositos()[depSel]?.nombre||depSel;
-      const aBuscar=planillaData.filter(r=>!r.checked&&(r.depIds||[]).includes(depSel)).reduce((s,r)=>s+r.unidades,0);
-      sinUbicarTile.textContent=aBuscar.toLocaleString('es-AR');
-      sinUbicarTile.style.color='var(--accent-text)';
-      sinUbicarLabel.textContent=`A buscar en ${depNombre}`;
-    }else{
-      sinUbicarTile.textContent=planillaData.filter(r=>r.sinUbicar).length;
-      sinUbicarTile.style.color='var(--danger)';
-      sinUbicarLabel.textContent='Sin ubicar';
-    }
+      const aBuscar=alcance.filter(r=>!r.checked&&(r.depIds||[]).includes(depSel)).reduce((s,r)=>s+r.unidades,0);
+      aBuscarTile.textContent=aBuscar.toLocaleString('es-AR');
+      aBuscarLabel.textContent=`A buscar en ${depNombre}`;
+      if(aBuscarCard)aBuscarCard.style.display='inline';
+    }else if(aBuscarCard)aBuscarCard.style.display='none';
   
+    const btnImp=document.getElementById('planillaBtnImprimir');
+    if(btnImp){const t=planillaFiltroTxt();btnImp.textContent='🖨️ Imprimir'+(t?` · ${t}`:'')+` (${filtered.length})`;}
     const list=document.getElementById('planillaList');
     if(!filtered.length){
       list.innerHTML='<div class="empty"><div class="icon">🔍</div><p>Sin resultados.</p></div>';
       return;
     }
-    list.innerHTML=filtered.map(r=>`
+    const modo=planillaModoOrden();
+    const grupoDe=r=>modo==='sector'?(r.sector&&r.sector!=='—'?r.sector:'Sin ubicar'):modo==='dep_sector'?((r.deposito||'Sin depósito')+' · '+(r.sector&&r.sector!=='—'?r.sector:'Sin sector')):'';
+    let grupoPrev=null;
+    list.innerHTML=filtered.map(r=>{
+      let cab='';
+      if(modo==='sector'||modo==='dep_sector'){
+        const g=r.checked?'✅ Ya juntadas':grupoDe(r);
+        if(g!==grupoPrev){grupoPrev=g;const n=filtered.filter(x=>(x.checked?'✅ Ya juntadas':grupoDe(x))===g);cab=`<div style="padding:5px 10px;font-size:.72rem;font-weight:700;color:var(--accent-text);background:var(--surface2,rgba(127,127,127,.12));border-bottom:1px solid var(--border);">${g} · ${n.length} ${n.length===1?'venta':'ventas'} · ${n.reduce((s,x)=>s+x.unidades,0)} u.</div>`;}
+      }
+      return cab+`
       <div class="stbl-row" style="grid-template-columns:50px 110px 1fr 160px 120px 50px;min-width:690px;${r.checked?'opacity:.45;':''}">
         <div class="rqty" style="border-right:1px solid var(--border);">${r.checked?'✅':r.unidades}</div>
         <div class="rsku" style="border-right:1px solid var(--border);${r.checked?'text-decoration:line-through;':''}">${r.sku}</div>
@@ -331,7 +405,7 @@
         <div class="rsec" style="border-right:1px solid var(--border);${r.sinUbicar?'color:var(--danger);':''}">${r.deposito}</div>
         <div class="rsec" style="border-right:1px solid var(--border);">${r.sector}</div>
         <div style="text-align:center;">${r.sinUbicar?'':`<button class="btn ${r.checked?'btn-ghost':'btn-primary'} btn-sm" style="padding:3px 6px;font-size:.7rem;" onclick="planillaMarcarJuntada('${r.id}')" title="${r.checked?'Desmarcar juntada':'Marcar como juntada'}">${r.checked?'↩':'✅'}</button>`}</div>
-      </div>`).join('');
+      </div>`;}).join('');
   }
   
   window.imprimirPlanilla=function(){
@@ -344,6 +418,7 @@
     const depTxt=soloDep&&dep&&dep.value?dep.options[dep.selectedIndex].text:'Todos los depósitos';
     const ord=document.getElementById('planillaOrden');const ordTxt=ord&&ord.value?ord.options[ord.selectedIndex].text.replace('Orden: ',''):'';
     const q=(document.getElementById('planillaSearch')?.value||'').trim();
+    const filtTxt=planillaFiltroTxt();
     const uni=data.reduce((a,r)=>a+(Number(r.unidades)||0),0);
     const filas=data.map(r=>`<tr class="${r.checked?'ok':''}"><td class="c">${r.checked?'☑':'☐'}</td><td class="q">${esc(r.unidades)}</td><td class="m">${esc(r.sku)}</td><td>${esc(r.titulo||'—')}${r.variante?`<div class="v">${esc(typeof r.variante==='string'?r.variante:JSON.stringify(r.variante))}</div>`:''}</td><td>${esc(r.deposito)}</td><td class="s">${esc(r.sector)}</td></tr>`).join('');
     const win=window.open('','_blank');
@@ -355,7 +430,7 @@
     tr.ok td{color:#999;text-decoration:line-through;}.footer{margin-top:12px;font-size:11px;color:#888;}
     @media print{body{margin:8px;}thead{display:table-header-group;}tr{page-break-inside:avoid;}}</style></head><body>
     <h1>Planilla de búsqueda — Todo Tenis & Running</h1>
-    <div class="sub">${esc(depTxt)}${ordTxt?' · Orden: '+esc(ordTxt):''}${q?' · Búsqueda: «'+esc(q)+'»':''} · ${data.length} filas · ${uni} unidades · ${now}</div>
+    <div class="sub">${esc(depTxt)}${ordTxt?' · Orden: '+esc(ordTxt):''}${filtTxt?' · '+esc(filtTxt):''}${q?' · Búsqueda: «'+esc(q)+'»':''} · ${data.length} filas · ${uni} unidades · ${now}</div>
     <table><thead><tr><th></th><th>Un.</th><th>SKU</th><th>Producto</th><th>Depósito</th><th>Sector</th></tr></thead><tbody>${filas}</tbody></table>
     <div class="footer">Stock Scanner</div></body></html>`);
     win.document.close();win.focus();setTimeout(()=>win.print(),500);
@@ -473,14 +548,20 @@
   document.getElementById('planillaScanInput')?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();planillaScanCode(e.target.value);}});
   
   
+    window.planillaFiltroDia = k => { fDia = (fDia === k) ? 'todos' : k; renderPlanilla(); };
+    window.planillaFiltroTipo = k => { fTipo = (fTipo === k) ? 'todos' : k; renderPlanilla(); };
     Object.assign(window, { renderPlanilla, exportPlanillaXLSX, exportPlanillaCSV, clearPlanilla, actualizarPendientesImprimir });
-    API.render = renderPlanilla;
+    API.render = () => { renderPlanilla(); if (window.vmActualizarBadge) { window.vmActualizarBadge(); window.vmRender && window.vmRender(); } }; API.actualizar = actualizarPendientesImprimir;
     API.filtradas = planillaFiltradas; API.ordenar = planillaOrdenar;
   }
 
   window.Planilla = {
     iniciar(deps) { D = deps; if (!montado) { montado = true; montar(); } },
     escuchar, render: () => API.render && API.render(),
-    _test: { guardarCon(f) { API.guardar = f; }, get data() { return planillaData; }, set data(v) { planillaData = v; }, filtradas: (...a) => API.filtradas(...a), ordenar: (...a) => API.ordenar(...a) },
+    listas: () => planillaData.filter(r => r.etiqueta === 'impresa'),
+    despachadas: () => despachadasData,
+    // Al abrir la pestaña: se refresca solo, pero no más de una vez por minuto (cada refresco son 3-4 consultas a MeLi)
+    refrescar(forzar) { if (!API.actualizar || !D || !D.usuario()) return; if (!forzar && Date.now() - ultimaAct < 60000) return; API.actualizar({ auto: true }); },
+    _test: { guardarCon(f) { API.guardar = f; }, get despachadas() { return despachadasData; }, set despachadas(v) { despachadasData = v; }, get data() { return planillaData; }, set data(v) { planillaData = v; }, filtradas: (...a) => API.filtradas(...a), ordenar: (...a) => API.ordenar(...a) },
   };
 })();
