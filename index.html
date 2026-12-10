@@ -19,8 +19,9 @@
   <script src="avisos.js?v=1" defer></script>
   <script src="planilla.js?v=9" defer></script>
   <script src="deposito.js?v=2" defer></script>
+  <script src="ingresos.js?v=1" defer></script>
   <script src="operador.js?v=3" defer></script>
-  <script src="menu.js?v=7" defer></script>
+  <script src="menu.js?v=8" defer></script>
   <script src="mensajes.js?v=1" defer></script>
   <script src="llamadas.js?v=6" defer></script>
   <script src="salud.js?v=1" defer></script>
@@ -451,6 +452,7 @@
     <div class="tab" data-tab="alertas" id="tabAlertas" style="display:none;">⚙️ Config. Alertas</div>
     <div class="tab" data-tab="auditoria" id="tabAuditoria" style="display:none;">🧮 Auditoría</div>
     <div class="tab" data-tab="meli" id="tabMeli" style="display:none;">🔗 MeLi Sync</div>
+    <div class="tab" data-tab="ingresos">📥 Ingresos</div>
     <div class="tab" data-tab="deposito" id="tabDeposito" style="display:none;">📦 Depósito</div>
   </div>
 
@@ -1407,6 +1409,9 @@
     </div>
   </div>
 
+  <div class="page" id="page-ingresos">
+    <div style="padding:13px 15px;display:flex;flex-direction:column;gap:11px;" id="ingContent"></div>
+  </div>
   <div class="page" id="page-deposito">
     <div style="padding:13px 15px;display:flex;flex-direction:column;gap:11px;" id="depContent"></div>
   </div>
@@ -1598,7 +1603,7 @@ window.toggleTema=function(){
   aplicarTema(t);
 };
 aplicarTema(document.documentElement.getAttribute('data-theme')||'oscuro');
-const APP_BUILD = '2026120196';
+const APP_BUILD = '2026121002';
 async function checkForUpdate(){
   try{
     const res = await fetch(location.pathname + '?_v=' + Date.now(), { cache: 'no-store' });
@@ -2304,6 +2309,7 @@ window.switchTab=function(name){
   if(name==='auditoria')renderAuditoria();
   if(name==='meli')renderMeliTab();
   if(name==='deposito')renderDeposito();
+  if(name==='ingresos'&&window.Ingresos)window.Ingresos.render();
   if(name==='mapa')renderMapa();
   if(name==='mensajes')msgRender();
   if(name==='solicitudes')solRender();
@@ -7086,6 +7092,23 @@ let PREG_RESPUESTAS=[
  ['Local / retiro','¡Hola! Sí, podés retirar por nuestro local. Escribinos antes de venir así lo tenemos listo. ¡Saludos!'],
  ['Gracias por consultar','¡Hola! Muchas gracias por tu consulta. Cualquier otra duda quedamos a disposición. ¡Saludos!']
 ];
+let pregReintento=false;
+// Guarda título/foto/link/precio de cada publicación en el aparato, y los usa si MeLi no los devuelve
+function pregCompletarItems(lista){
+  let c={};try{c=JSON.parse(localStorage.getItem('pregItems')||'{}');}catch(e){}
+  let cambio=false;
+  lista.forEach(q=>{
+    const g=c[q.item_id]||{};
+    if(q.titulo&&q.foto){const n={titulo:q.titulo,foto:q.foto,link:q.link,precio:q.precio};if(JSON.stringify(g)!==JSON.stringify(n)){c[q.item_id]=n;cambio=true;}}
+    else{if(!q.titulo&&g.titulo)q.titulo=g.titulo;if(!q.foto&&g.foto)q.foto=g.foto;if(!q.link&&g.link)q.link=g.link;if(q.precio==null&&g.precio!=null)q.precio=g.precio;}
+  });
+  if(cambio){try{const ks=Object.keys(c);if(ks.length>300)ks.slice(0,ks.length-300).forEach(k=>delete c[k]);localStorage.setItem('pregItems',JSON.stringify(c));}catch(e){}}
+  return lista;
+}
+window.pregFotoError=function(img){
+  if(!img.dataset.r){img.dataset.r='1';const u=img.src;setTimeout(()=>{img.src=u+(u.includes('?')?'&':'?')+'r='+Date.now();},1500);}
+  else{img.outerHTML='<span style="font-size:1.6rem;">🖼️</span>';}
+};
 let pregAnt={}; // preguntas anteriores del mismo comprador, por id de pregunta
 let pregData=[], pregUlt=0, pregCargando=false, pregError='', pregBorrador={}, pregEnviando={};
 function pregHace(f){
@@ -7102,7 +7125,10 @@ window.pregCargar=async function(forzar){
     const res=await fetch(MELI_WORKER_URL+'/preguntas/app',{headers:{authorization:'Bearer '+tok}});
     const d=await res.json();
     if(!res.ok||d.error)throw new Error(d.error||('HTTP '+res.status));
-    pregData=d.preguntas||[];pregError='';pregUlt=Date.now();
+    pregData=pregCompletarItems(d.preguntas||[]);pregError='';pregUlt=Date.now();
+    // si alguna llegó sin título/foto (MeLi a veces no los devuelve), se reintenta una vez sola
+    if(pregData.some(q=>!q.titulo||!q.foto)&&!pregReintento){pregReintento=true;setTimeout(()=>{pregUlt=0;pregCargar(true);},4000);}
+    else if(!pregData.some(q=>!q.titulo||!q.foto))pregReintento=false;
   }catch(e){pregError=String(e.message||e);}
   pregCargando=false;pregRender();
 };
@@ -7121,7 +7147,7 @@ window.pregRender=function(){
     const talles=(q.tallesConStock||[]).length?`<div class="rsku">Talles con stock: ${q.tallesConStock.map(_esc).join(', ')}</div>`:'';
     return `<div class="stbl-row" style="grid-template-columns:1fr;gap:6px;" data-preg="${q.id}">
       <div style="display:flex;gap:9px;align-items:flex-start;">
-        <div style="width:76px;height:76px;border-radius:8px;border:1px solid var(--border);background:#fff;flex:none;display:flex;align-items:center;justify-content:center;overflow:hidden;">${q.foto?`<img src="${_esc(String(q.foto).replace(/^http:/,'https:'))}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:contain;">`:'<span style="font-size:1.6rem;">🖼️</span>'}</div>
+        <div style="width:76px;height:76px;border-radius:8px;border:1px solid var(--border);background:#fff;flex:none;display:flex;align-items:center;justify-content:center;overflow:hidden;">${q.foto?`<img src="${_esc(String(q.foto).replace(/^http:/,'https:'))}" alt="" onerror="pregFotoError(this)" style="width:100%;height:100%;object-fit:contain;">`:'<span style="font-size:1.6rem;">🖼️</span>'}</div>
         <div style="min-width:0;flex:1;">
           <div class="rname" style="font-size:.95rem;white-space:normal;line-height:1.25;">${q.link?`<a href="${_esc(q.link)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">${_esc(q.titulo||q.item_id)}</a>`:_esc(q.titulo||q.item_id)}</div>${q.precio?`<div style="font-size:1rem;font-weight:700;margin-top:2px;">$ ${Number(q.precio).toLocaleString('es-AR')}</div>`:''}
           <div class="rsku">${_esc(q.sku||'')}${q.sku?' · ':''}${_esc(pregHace(q.fecha))} · ${_esc(new Date(q.fecha).toLocaleDateString('es-AR'))}${q.estado_publicacion&&q.estado_publicacion!=='active'?` · <b style="color:var(--red-text,#c0392b);">publicación ${_esc(q.estado_publicacion)}</b>`:''}</div>${talles}
@@ -7666,6 +7692,7 @@ function startMensajeria(){
   msgIniciarAvisos();
   iniciarPlanilla();
   iniciarDeposito();
+  iniciarIngresos();
   iniciarOperador();
   iniciarMenu();
   msgRegistrarPush();
@@ -7692,6 +7719,11 @@ function iniciarDeposito(){
   if(!window.Deposito)return;
   window.Deposito.iniciar({fb,escHtml,showToast:(...a)=>showToast(...a),nombre:getDisplayName,build:APP_BUILD,
     isAdmin:()=>isAdmin,depositos:()=>depositos,sectoresDB:()=>sectoresDB,catalog:()=>catalog});
+}
+function iniciarIngresos(){
+  if(!window.Ingresos)return;
+  window.Ingresos.iniciar({fb,esc:escHtml,toast:(...a)=>showToast(...a),nombre:getDisplayName,isAdmin:()=>isAdmin,
+    depositos:()=>depositos,catalog:()=>catalog,stockEn:(d,k)=>getStockInDep(d,k)});
 }
 function iniciarPlanilla(){
   if(!window.Planilla)return;
