@@ -1202,6 +1202,7 @@
         <div class="stab active" data-vsub="planilla" onclick="vmSub('planilla')">📄 Planilla</div>
         <div class="stab" data-vsub="ventas" id="stabVentas" onclick="vmSub('ventas')">🛒 Listas para despachar</div>
         <div class="stab" data-vsub="despachadas" id="stabDesp" onclick="vmSub('despachadas')">🚚 Despachadas</div>
+        <div class="stab" data-vsub="preguntas" id="stabPreg" onclick="vmSub('preguntas')">❓ Preguntas</div>
       </div>
       <div id="vmsub-planilla" style="display:flex;flex-direction:column;gap:11px;">
 
@@ -1277,6 +1278,14 @@
       <div class="stbl" id="planillaEmpty">
         <div class="empty"><div class="icon">📄</div><p>Subí un Excel de ventas de MeLi para empezar.</p></div>
       </div>
+      </div>
+      <div id="sub-preguntas" style="display:none;" class="stbl">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;font-size:.74rem;color:var(--muted);border-bottom:1px solid var(--border);">
+          <span>Preguntas sin responder de tus publicaciones. Editá la respuesta y tocá Responder.</span>
+          <span style="display:flex;gap:4px;"><button class="btn btn-ghost btn-sm" id="pregEditBtn" style="display:none;" onclick="pregEditAbrir()">✏️ Respuestas</button><button class="btn btn-ghost btn-sm" onclick="pregCargar(true)" title="Actualizar desde MeLi">🔄</button></span>
+        </div>
+        <div id="pregEdit" style="display:none;padding:10px 12px;border-bottom:1px solid var(--border);"></div>
+        <div id="pregList"><div class="empty"><div class="icon">❓</div><p>Cargando preguntas…</p></div></div>
       </div>
       <div id="sub-ventas" style="display:none;" class="stbl">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;font-size:.74rem;color:var(--muted);border-bottom:1px solid var(--border);">
@@ -1589,7 +1598,7 @@ window.toggleTema=function(){
   aplicarTema(t);
 };
 aplicarTema(document.documentElement.getAttribute('data-theme')||'oscuro');
-const APP_BUILD = '2026120186';
+const APP_BUILD = '2026120196';
 async function checkForUpdate(){
   try{
     const res = await fetch(location.pathname + '?_v=' + Date.now(), { cache: 'no-store' });
@@ -2321,7 +2330,9 @@ function vmDiaDespacho(d){
 window.vmSub=function(name){
   document.querySelectorAll('.stab[data-vsub]').forEach(t=>t.classList.toggle('active',t.dataset.vsub===name));
   const pl=document.getElementById('vmsub-planilla');if(pl)pl.style.display=name==='planilla'?'flex':'none';
-  const sv=document.getElementById('sub-ventas');if(sv)sv.style.display=name==='planilla'?'none':'';
+  const sv=document.getElementById('sub-ventas');if(sv)sv.style.display=(name==='planilla'||name==='preguntas')?'none':'';
+  const sp=document.getElementById('sub-preguntas');if(sp)sp.style.display=name==='preguntas'?'':'none';
+  if(name==='preguntas'){pregCargar();return;}
   if(name!=='planilla'){
     vmModo=name;
     const ay=document.getElementById('vmAyuda');
@@ -5014,7 +5025,7 @@ window.pinPress = function(key){
         document.getElementById('tabDeposito').style.display='flex';
         const mbe=document.getElementById('mapaBtnEditar');
         if(mbe)mbe.style.display='flex';
-        const cpb=document.getElementById('catPropioBloque');if(cpb){cpb.style.display='block';catBkRender();}const vsb=document.getElementById('vsBloque');if(vsb){vsb.style.display='block';vsRender();}const slb=document.getElementById('saludBloque');if(slb)slb.style.display='block';const cb=document.getElementById('cartelesBloque');if(cb)cb.style.display='block';const sbq=document.getElementById('serieBloque');if(sbq)sbq.style.display='block';
+        const cpb=document.getElementById('catPropioBloque');if(cpb){cpb.style.display='block';catBkRender();}const vsb=document.getElementById('vsBloque');if(vsb){vsb.style.display='block';vsRender();}if(window.pregRender)pregRender();const slb=document.getElementById('saludBloque');if(slb)slb.style.display='block';const cb=document.getElementById('cartelesBloque');if(cb)cb.style.display='block';const sbq=document.getElementById('serieBloque');if(sbq)sbq.style.display='block';
         renderSectores();
         showToast('Modo administrador activado 🔴','ok');
         openAdminPanel();
@@ -5443,7 +5454,7 @@ window.salirAdmin = function(){
   document.getElementById('adminBadge').style.display='none';
   const mbe=document.getElementById('mapaBtnEditar');
   if(mbe)mbe.style.display='none';
-  const cpb=document.getElementById('catPropioBloque');if(cpb)cpb.style.display='none';const vsb=document.getElementById('vsBloque');if(vsb)vsb.style.display='none';const slb=document.getElementById('saludBloque');if(slb)slb.style.display='none';const cb=document.getElementById('cartelesBloque');if(cb)cb.style.display='none';const sbq=document.getElementById('serieBloque');if(sbq)sbq.style.display='none';
+  const cpb=document.getElementById('catPropioBloque');if(cpb)cpb.style.display='none';const vsb=document.getElementById('vsBloque');if(vsb)vsb.style.display='none';if(window.pregRender)pregRender();const slb=document.getElementById('saludBloque');if(slb)slb.style.display='none';const cb=document.getElementById('cartelesBloque');if(cb)cb.style.display='none';const sbq=document.getElementById('serieBloque');if(sbq)sbq.style.display='none';
   renderSectores();
   if(mapaModo==='editar')setMapaModo('ver');
   // If currently on an admin-only tab, redirect to stock
@@ -7064,6 +7075,158 @@ function solRecibidasPendientes(){return Object.values(solDB).filter(x=>x.depPro
 // ── VENTAS MELI PARA PREPARAR ──
 // El Worker descuenta del depósito (Soler) cada venta de MeLi y la anota en ventasMeli/{orden}.
 // Acá se muestran esas ventas aunque el producto haya quedado en 0 (y por eso ya no figure en "Saldo actual").
+
+// ── PREGUNTAS DE LAS PUBLICACIONES: ver y responder desde la app ──
+let PREG_RESPUESTAS=[
+ ['Hay stock / compra','¡Hola! Sí, tenemos stock. Podés comprarlo directamente desde la publicación. ¡Saludos!'],
+ ['Talles disponibles','¡Hola! Los talles disponibles son los que figuran en la publicación. Si no ves el que buscás, ese talle no tenemos por el momento. ¡Saludos!'],
+ ['Es original / nuevo','¡Hola! Sí, es producto original, nuevo y en caja. ¡Saludos!'],
+ ['Envío / Flex','¡Hola! Hacemos envíos a todo el país. Si tu zona tiene Envío Flex, llega en el día o al siguiente según la hora de compra. ¡Saludos!'],
+ ['Factura','¡Hola! Sí, emitimos factura. ¡Saludos!'],
+ ['Local / retiro','¡Hola! Sí, podés retirar por nuestro local. Escribinos antes de venir así lo tenemos listo. ¡Saludos!'],
+ ['Gracias por consultar','¡Hola! Muchas gracias por tu consulta. Cualquier otra duda quedamos a disposición. ¡Saludos!']
+];
+let pregAnt={}; // preguntas anteriores del mismo comprador, por id de pregunta
+let pregData=[], pregUlt=0, pregCargando=false, pregError='', pregBorrador={}, pregEnviando={};
+function pregHace(f){
+  const m=Math.max(0,Math.round((Date.now()-new Date(f).getTime())/60000));
+  return m<60?`hace ${m} min`:m<1440?`hace ${Math.round(m/60)} h`:`hace ${Math.round(m/1440)} d`;
+}
+window.pregCargar=async function(forzar){
+  if(!currentUser||pregCargando)return;
+  if(!forzar&&Date.now()-pregUlt<15000&&!pregError){pregRender();return;}
+  pregCargando=true;pregRender();
+  pregRespCargar();
+  try{
+    const tok=await currentUser.getIdToken();
+    const res=await fetch(MELI_WORKER_URL+'/preguntas/app',{headers:{authorization:'Bearer '+tok}});
+    const d=await res.json();
+    if(!res.ok||d.error)throw new Error(d.error||('HTTP '+res.status));
+    pregData=d.preguntas||[];pregError='';pregUlt=Date.now();
+  }catch(e){pregError=String(e.message||e);}
+  pregCargando=false;pregRender();
+};
+window.pregRender=function(){
+  const box=document.getElementById('pregList');if(!box)return;
+  const eb=document.getElementById('pregEditBtn');if(eb)eb.style.display=isAdmin?'':'none';
+  const t=document.getElementById('stabPreg');
+  if(t)t.textContent=pregData.length?`❓ Preguntas (${pregData.length})`:'❓ Preguntas';
+  if(pregCargando&&!pregData.length){box.innerHTML='<div class="empty"><div class="icon">⏳</div><p>Cargando preguntas…</p></div>';return;}
+  if(pregError){box.innerHTML=`<div class="empty"><div class="icon">⚠️</div><p>No se pudieron cargar las preguntas.<br><span style="font-size:.72rem;">${_esc(pregError)}</span></p></div>`;return;}
+  if(!pregData.length){box.innerHTML='<div class="empty"><div class="icon">✅</div><p>No hay preguntas sin responder.</p></div>';return;}
+  box.innerHTML=pregData.map(q=>{
+    const borr=pregBorrador[q.id]!==undefined?pregBorrador[q.id]:(q.sugerencia||'');
+    const env=!!pregEnviando[q.id];
+    const nota=q.sugerencia?'<span style="color:var(--blue-text);">✨ Respuesta sugerida automáticamente: revisala antes de enviar.</span>':`<span>Sin sugerencia automática${q.motivo?' ('+_esc(q.motivo)+')':''}.</span>`;
+    const talles=(q.tallesConStock||[]).length?`<div class="rsku">Talles con stock: ${q.tallesConStock.map(_esc).join(', ')}</div>`:'';
+    return `<div class="stbl-row" style="grid-template-columns:1fr;gap:6px;" data-preg="${q.id}">
+      <div style="display:flex;gap:9px;align-items:flex-start;">
+        <div style="width:76px;height:76px;border-radius:8px;border:1px solid var(--border);background:#fff;flex:none;display:flex;align-items:center;justify-content:center;overflow:hidden;">${q.foto?`<img src="${_esc(String(q.foto).replace(/^http:/,'https:'))}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:contain;">`:'<span style="font-size:1.6rem;">🖼️</span>'}</div>
+        <div style="min-width:0;flex:1;">
+          <div class="rname" style="font-size:.95rem;white-space:normal;line-height:1.25;">${q.link?`<a href="${_esc(q.link)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;">${_esc(q.titulo||q.item_id)}</a>`:_esc(q.titulo||q.item_id)}</div>${q.precio?`<div style="font-size:1rem;font-weight:700;margin-top:2px;">$ ${Number(q.precio).toLocaleString('es-AR')}</div>`:''}
+          <div class="rsku">${_esc(q.sku||'')}${q.sku?' · ':''}${_esc(pregHace(q.fecha))} · ${_esc(new Date(q.fecha).toLocaleDateString('es-AR'))}${q.estado_publicacion&&q.estado_publicacion!=='active'?` · <b style="color:var(--red-text,#c0392b);">publicación ${_esc(q.estado_publicacion)}</b>`:''}</div>${talles}
+        </div>
+      </div>
+      <div style="font-size:.88rem;font-weight:600;line-height:1.35;">“${_esc(q.texto)}”</div>
+      <textarea class="inp" rows="3" style="width:100%;resize:vertical;" placeholder="Escribí la respuesta…" oninput="pregBorrador[${q.id}]=this.value" ${env?'disabled':''}>${_esc(borr)}</textarea>
+      <select class="inp" style="width:100%;" onchange="pregUsarRespuesta(${q.id},this)" ${env?'disabled':''}><option value="">📋 Respuestas sugeridas…</option>${PREG_RESPUESTAS.map((r,i)=>`<option value="${i}">${_esc(r[0])}</option>`).join('')}</select>
+      <div style="font-size:.68rem;">${nota}</div>
+      ${pregAntHtml(q)}
+      <div style="display:flex;gap:7px;"><button class="btn btn-primary btn-sm" onclick="pregResponder(${q.id})" ${env?'disabled':''}>${env?'Enviando…':'💬 Responder'}</button><button class="btn btn-ghost btn-sm" onclick="pregEliminar(${q.id})" ${env?'disabled':''}>🗑 Eliminar</button></div>
+    </div>`;
+  }).join('');
+};
+window.pregRespCargar=async function(){
+  try{const{db,doc,getDoc}=fb();const sn=await getDoc(doc(db,'config','respuestas_preguntas'));
+    if(sn.exists()&&Array.isArray(sn.data().lista)&&sn.data().lista.length){PREG_RESPUESTAS=sn.data().lista.map(x=>[String(x[0]||x.t||''),String(x[1]||x.x||'')]);}}catch(e){console.error(e);}
+};
+let pregEditLista=null;
+window.pregEditAbrir=function(){
+  const box=document.getElementById('pregEdit');if(!box||!isAdmin)return;
+  if(box.style.display!=='none'){box.style.display='none';return;}
+  pregEditLista=PREG_RESPUESTAS.map(r=>[r[0],r[1]]);pregEditRender();box.style.display='block';
+};
+window.pregEditRender=function(){
+  const box=document.getElementById('pregEdit');if(!box||!pregEditLista)return;
+  box.innerHTML=`<div style="font-size:.74rem;font-weight:700;margin-bottom:6px;">Respuestas sugeridas (solo administrador)</div>`+
+    pregEditLista.map((r,i)=>`<div style="display:flex;flex-direction:column;gap:4px;margin-bottom:8px;">
+      <div style="display:flex;gap:6px;"><input class="inp" style="flex:1;" placeholder="Título" value="${_esc(r[0])}" oninput="pregEditLista[${i}][0]=this.value"><button class="btn btn-ghost btn-sm" onclick="pregEditQuitar(${i})" title="Quitar">🗑</button></div>
+      <textarea class="inp" rows="2" style="width:100%;resize:vertical;" placeholder="Texto de la respuesta" oninput="pregEditLista[${i}][1]=this.value">${_esc(r[1])}</textarea></div>`).join('')+
+    `<div style="display:flex;gap:7px;"><button class="btn btn-ghost btn-sm" onclick="pregEditAgregar()">➕ Agregar</button><button class="btn btn-primary btn-sm" onclick="pregEditGuardar()">💾 Guardar</button><button class="btn btn-ghost btn-sm" onclick="pregEditAbrir()">Cerrar</button></div>`;
+};
+window.pregEditAgregar=function(){pregEditLista.push(['','']);pregEditRender();};
+window.pregEditQuitar=function(i){pregEditLista.splice(i,1);pregEditRender();};
+window.pregEditGuardar=async function(){
+  if(!isAdmin)return;
+  const lista=pregEditLista.map(r=>[String(r[0]).trim(),String(r[1]).trim()]).filter(r=>r[0]&&r[1]);
+  try{const{db,doc,setDoc}=fb();await setDoc(doc(db,'config','respuestas_preguntas'),{lista:lista.map(r=>({t:r[0],x:r[1]})),upd:new Date().toISOString(),por:getDisplayName()});
+    PREG_RESPUESTAS=lista;document.getElementById('pregEdit').style.display='none';pregRender();showToast('💾 Respuestas guardadas','ok');
+  }catch(e){showToast('⚠️ No se pudo guardar: '+(e.code||e.message||e),'err');}
+};
+window.pregUsarRespuesta=function(id,sel){
+  const r=PREG_RESPUESTAS[+sel.value];sel.value='';if(!r)return;
+  const ta=document.querySelector(`[data-preg="${id}"] textarea`);
+  if(ta)ta.value=r[1];pregBorrador[id]=r[1];
+};
+function pregAntHtml(q){
+  const a=pregAnt[q.id];
+  if(!q.from_id)return '';
+  if(a===undefined)return `<div><button class="btn btn-ghost btn-sm" onclick="pregVerAnteriores(${q.id})">🕘 Preguntas anteriores de este comprador</button></div>`;
+  if(a==='cargando')return '<div style="font-size:.74rem;color:var(--muted);">Buscando preguntas anteriores…</div>';
+  if(a&&a.error)return `<div style="font-size:.74rem;">⚠️ ${_esc(a.error)} <button class="btn btn-ghost btn-sm" onclick="pregVerAnteriores(${q.id})">Reintentar</button></div>`;
+  if(!a.length)return '<div style="font-size:.74rem;color:var(--muted);">🕘 Primera vez que este comprador te pregunta.</div>';
+  return `<div style="border:1px solid var(--border);border-radius:8px;padding:7px 9px;font-size:.76rem;display:flex;flex-direction:column;gap:7px;">
+    <div style="font-weight:700;">🕘 Preguntas anteriores de este comprador (${a.length})</div>`+
+    a.map(x=>`<div><div style="color:var(--muted);font-size:.68rem;">${_esc(new Date(x.fecha).toLocaleDateString('es-AR'))} · ${_esc(x.titulo||x.item_id)}</div>
+      <div>“${_esc(x.texto)}”</div>${x.respuesta?`<div style="color:var(--blue-text);">↳ ${_esc(x.respuesta)}</div>`:'<div style="color:var(--muted);">↳ sin responder</div>'}</div>`).join('')+
+    `<div><button class="btn btn-ghost btn-sm" onclick="pregAnt[${q.id}]=undefined;pregRender()">Ocultar</button></div></div>`;
+}
+window.pregVerAnteriores=async function(id){
+  if(!currentUser)return;
+  const q=pregData.find(x=>x.id===id);if(!q||!q.from_id)return;
+  pregAnt[id]='cargando';pregRender();
+  try{
+    const tok=await currentUser.getIdToken();
+    const res=await fetch(MELI_WORKER_URL+`/preguntas/app/anteriores?from=${q.from_id}&excluir=${id}`,{headers:{authorization:'Bearer '+tok}});
+    const d=await res.json();
+    if(!d.ok)throw new Error(d.error||('HTTP '+res.status));
+    pregAnt[id]=d.anteriores||[];
+  }catch(e){pregAnt[id]={error:String(e.message||e)};}
+  pregRender();
+};
+window.pregEliminar=async function(id){
+  if(!currentUser)return;
+  const q=pregData.find(x=>x.id===id);if(!q)return;
+  if(!confirm(`¿Eliminar esta pregunta sin responderla?\n\n“${q.texto}”\n\nSe borra también en Mercado Libre.`))return;
+  pregEnviando[id]=true;pregRender();
+  try{
+    const tok=await currentUser.getIdToken();
+    const res=await fetch(MELI_WORKER_URL+'/preguntas/app/eliminar',{method:'POST',headers:{authorization:'Bearer '+tok,'content-type':'application/json'},body:JSON.stringify({question_id:id})});
+    const d=await res.json();
+    if(!d.ok)throw new Error(d.error||('HTTP '+res.status));
+    pregData=pregData.filter(x=>x.id!==id);delete pregBorrador[id];
+    showToast('🗑 Pregunta eliminada','ok');
+  }catch(e){showToast('⚠️ No se pudo eliminar: '+(e.message||e),'err');}
+  delete pregEnviando[id];pregRender();
+};
+window.pregResponder=async function(id){
+  if(!currentUser)return;
+  const q=pregData.find(x=>x.id===id);if(!q)return;
+  const el=document.querySelector(`[data-preg="${id}"] textarea`);
+  const texto=String((el?el.value:(pregBorrador[id]!==undefined?pregBorrador[id]:q.sugerencia))||'').trim();
+  if(!texto){showToast('Escribí la respuesta','err');return;}
+  if(!confirm(`¿Enviar esta respuesta al comprador?\n\n“${texto}”`))return;
+  pregEnviando[id]=true;pregRender();
+  try{
+    const tok=await currentUser.getIdToken();
+    const res=await fetch(MELI_WORKER_URL+'/preguntas/app/responder',{method:'POST',headers:{authorization:'Bearer '+tok,'content-type':'application/json'},body:JSON.stringify({question_id:id,text:texto})});
+    const d=await res.json();
+    if(!d.ok)throw new Error(d.error||('HTTP '+res.status));
+    pregData=pregData.filter(x=>x.id!==id);delete pregBorrador[id];
+    showToast('✅ Respuesta enviada','ok');
+  }catch(e){showToast('⚠️ No se pudo responder: '+(e.message||e),'err');}
+  delete pregEnviando[id];pregRender();
+};
 // Ya no se lee ventasMeli de Firestore: las listas salen de lo que MeLi informa (Planilla.listas / Planilla.despachadas).
 function fbListenVentasMeli(){}
 function stopVentasMeli(){vmActualizarBadge();}
@@ -7507,6 +7670,7 @@ function startMensajeria(){
   iniciarMenu();
   msgRegistrarPush();
   msgIniciarLlamadas();
+  if(location.hash==='#preguntas'){switchTab('planilla');vmSub('preguntas');try{history.replaceState(null,'',location.pathname+location.search);}catch(e){}}
   if(location.hash==='#mensajes'){switchTab('mensajes');try{history.replaceState(null,'',location.pathname+location.search);}catch(e){}}
 }
 function iniciarMensajes(){
@@ -7880,7 +8044,7 @@ window.vlProbarSheet=async function(){
 document.getElementById('vlScanInput')?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();vlManScan();}});
 document.getElementById('vlPinInput')?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();vlPinOk();}else if(e.key==='Escape')vlPinCerrar();});
 if('serviceWorker' in navigator){
-  navigator.serviceWorker.addEventListener('message',e=>{if(e.data&&e.data.tipo==='abrir-mensajes'&&currentUser)switchTab('mensajes');});
+  navigator.serviceWorker.addEventListener('message',e=>{if(e.data&&e.data.tipo==='abrir-mensajes'&&currentUser)switchTab('mensajes');if(e.data&&e.data.tipo==='abrir-preguntas'&&currentUser){switchTab('planilla');vmSub('preguntas');}});
 }
 </script>
 </body>
