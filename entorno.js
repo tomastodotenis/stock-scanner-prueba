@@ -33,13 +33,32 @@ window.FIREBASE_PRUEBA = {
   window.ENTORNO_PRUEBA = pedido && !!window.FIREBASE_PRUEBA;
   const sinConfig = pedido && !window.FIREBASE_PRUEBA;
 
+  // Aviso de "entorno de prueba" chico, para no robar lugar: una franja fina arriba y una etiqueta en la esquina.
+  // Tocando la etiqueta se ve el aviso completo unos segundos.
   document.addEventListener('DOMContentLoaded', () => {
     if (!window.ENTORNO_PRUEBA && !sinConfig) return;
-    const b = document.createElement('div');
-    b.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:100000;padding:6px 10px;text-align:center;font:700 .78rem system-ui,sans-serif;color:#000;background:repeating-linear-gradient(45deg,#ffd400,#ffd400 12px,#fff 12px,#fff 24px);border-top:2px solid #000;';
-    b.textContent = window.ENTORNO_PRUEBA
+    const rayas = sinConfig ? '#ff3b30,#ff3b30 8px,#fff 8px,#fff 16px' : '#ffd400,#ffd400 8px,#000 8px,#000 16px';
+    const franja = document.createElement('div');
+    franja.id = 'entornoFranja';
+    franja.style.cssText = `position:fixed;left:0;right:0;top:0;height:3px;z-index:100000;pointer-events:none;background:repeating-linear-gradient(45deg,${rayas});`;
+    const completo = window.ENTORNO_PRUEBA
       ? '🧪 ENTORNO DE PRUEBA · datos de ejemplo · no se envía nada a Mercado Libre' + (window.FORZAR_PRUEBA ? '' : ' · ?entorno=real para volver')
       : '⚠ Pediste el entorno de prueba pero todavía no está configurado: estás usando los datos REALES';
+    const corto = window.ENTORNO_PRUEBA ? '🧪 PRUEBA' : '⚠ REAL';
+    const b = document.createElement('div');
+    b.id = 'entornoAviso';
+    b.title = completo;
+    b.textContent = corto;
+    b.style.cssText = 'position:fixed;left:6px;bottom:calc(6px + env(safe-area-inset-bottom, 0px));z-index:100000;padding:3px 8px;border-radius:999px;font:800 .62rem system-ui,sans-serif;letter-spacing:.03em;color:#000;background:' + (sinConfig ? '#ff8a80' : '#ffd400') + ';border:1.5px solid #000;opacity:.85;cursor:pointer;max-width:calc(100vw - 12px);box-shadow:0 1px 4px rgba(0,0,0,.25);';
+    let t = null;
+    b.addEventListener('click', () => {
+      const abierto = b.textContent !== corto;
+      clearTimeout(t);
+      b.textContent = abierto ? corto : completo;
+      b.style.borderRadius = abierto ? '999px' : '10px';
+      if (!abierto) t = setTimeout(() => { b.textContent = corto; b.style.borderRadius = '999px'; }, 5000);
+    });
+    document.body.appendChild(franja);
     document.body.appendChild(b);
   });
 
