@@ -19,7 +19,7 @@
   <script src="avisos.js?v=1" defer></script>
   <script src="planilla.js?v=12" defer></script>
   <script src="deposito.js?v=2" defer></script>
-  <script src="ingresos.js?v=1" defer></script>
+  <script src="ingresos.js?v=2" defer></script>
   <script src="operador.js?v=3" defer></script>
   <script src="menu.js?v=8" defer></script>
   <script src="mensajes.js?v=1" defer></script>
@@ -1603,7 +1603,7 @@ window.toggleTema=function(){
   aplicarTema(t);
 };
 aplicarTema(document.documentElement.getAttribute('data-theme')||'oscuro');
-const APP_BUILD = '2026121105';
+const APP_BUILD = '2026121106';
 async function checkForUpdate(){
   try{
     const res = await fetch(location.pathname + '?_v=' + Date.now(), { cache: 'no-store' });
@@ -7692,12 +7692,13 @@ function startMensajeria(){
   msgIniciarAvisos();
   iniciarPlanilla();
   iniciarDeposito();
-  iniciarIngresos();
   iniciarOperador();
   iniciarMenu();
+  iniciarIngresos(); // después del menú: el contador de pendientes solo corre si este aparato tiene la pestaña
   msgRegistrarPush();
   msgIniciarLlamadas();
   if(location.hash==='#preguntas'){switchTab('planilla');vmSub('preguntas');try{history.replaceState(null,'',location.pathname+location.search);}catch(e){}}
+  if(location.hash.startsWith('#ingresos')&&window.Ingresos){const id=location.hash.split('=')[1]||'';window.Ingresos.abrirDesdeAviso(id);try{history.replaceState(null,'',location.pathname+location.search);}catch(e){}}
   if(location.hash==='#mensajes'){switchTab('mensajes');try{history.replaceState(null,'',location.pathname+location.search);}catch(e){}}
 }
 function iniciarMensajes(){
@@ -7723,7 +7724,8 @@ function iniciarDeposito(){
 function iniciarIngresos(){
   if(!window.Ingresos)return;
   window.Ingresos.iniciar({fb,esc:escHtml,toast:(...a)=>showToast(...a),nombre:getDisplayName,isAdmin:()=>isAdmin,
-    depositos:()=>depositos,catalog:()=>catalog,stockEn:(d,k)=>getStockInDep(d,k)});
+    depositos:()=>depositos,catalog:()=>catalog,stockEn:(d,k)=>getStockInDep(d,k),
+    user:()=>currentUser,worker:MELI_WORKER_URL,puede:()=>!window.Menu||window.Menu.puede('ingresos')});
 }
 function iniciarPlanilla(){
   if(!window.Planilla)return;
@@ -7748,6 +7750,7 @@ function msgIniciarLlamadas(){
 }
 function stopMensajeria(){
   if(window.Mensajes)window.Mensajes.detener();
+  if(window.Ingresos)window.Ingresos.detener();
   if(window.Llamadas)window.Llamadas.detener();
   msgActualizarBadge();
 }
@@ -8076,7 +8079,7 @@ window.vlProbarSheet=async function(){
 document.getElementById('vlScanInput')?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();vlManScan();}});
 document.getElementById('vlPinInput')?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();vlPinOk();}else if(e.key==='Escape')vlPinCerrar();});
 if('serviceWorker' in navigator){
-  navigator.serviceWorker.addEventListener('message',e=>{if(e.data&&e.data.tipo==='abrir-mensajes'&&currentUser)switchTab('mensajes');if(e.data&&e.data.tipo==='abrir-preguntas'&&currentUser){switchTab('planilla');vmSub('preguntas');}});
+  navigator.serviceWorker.addEventListener('message',e=>{if(e.data&&e.data.tipo==='abrir-mensajes'&&currentUser)switchTab('mensajes');if(e.data&&e.data.tipo==='abrir-preguntas'&&currentUser){switchTab('planilla');vmSub('preguntas');}if(e.data&&e.data.tipo==='abrir-ingresos'&&currentUser&&window.Ingresos)window.Ingresos.abrirDesdeAviso(e.data.id||'');});
 }
 </script>
 </body>

@@ -8,6 +8,7 @@
   let H = null;
   let lista = [], listas = { proveedores: [], transportes: [] };
   let escuchando = false, cargado = false, errorCarga = '';
+  let abrirAlCargar = '', pend = [], desuscribir = [], marcadoControl = null, panelAvisos = false, misAvisos = null;
   let vista = 'lista';          // lista | editar | controlar | ver
   let actual = null;            // ingreso abierto (copia de trabajo)
   let filtro = 'pendiente', busqueda = '';
@@ -107,21 +108,87 @@
   function estadoTxt(ing) { return ing.estado === 'controlado' ? (ing.conDif ? '⚠️ Controlado con diferencias' : '✅ Controlado OK') : '⏳ Pendiente de control'; }
 
   // ── Firestore ──
+  const miUid = () => { try { const u = H.user && H.user(); return u ? u.uid : ''; } catch (e) { return ''; } };
+  // Contador de pendientes: escucha solo los ingresos pendientes (pocas lecturas) y lo muestra en la pestaña
+  // ("📥 Ingresos (3)"); el menú lo suma también al grupo Depósito. Solo en aparatos que tienen la pestaña.
+  function escucharPendientes() {
+    if (desuscribir.length) return;
+    const f = H.fb(); if (!f || !f.db || !miUid()) return;
+    if (H.puede && !H.puede()) return;
+    const { db, collection, query, where, onSnapshot } = f;
+    desuscribir.push(onSnapshot(query(collection(db, 'ingresos'), where('estado', '==', 'pendiente')), sn => {
+      pend = sn.docs.map(d => ({ ...d.data(), id: d.id }));
+      actualizarContador();
+    }, e => console.error('ingresos pendientes', e)));
+  }
+  function actualizarContador() {
+    const t = document.querySelector('.tab[data-tab="ingresos"]'); if (!t) return;
+    const n = pend.length, txt = '📥 Ingresos' + (n ? ` (${n})` : '');
+    if (t.textContent !== txt) t.textContent = txt;
+  }
+  function detener() {
+    desuscribir.forEach(f => { try { f(); } catch (e) {} }); desuscribir = [];
+    escuchando = false; cargado = false; lista = []; pend = []; actual = null; vista = 'lista'; misAvisos = null; panelAvisos = false;
+    actualizarContador();
+  }
   function escuchar() {
+    escucharPendientes();
     if (escuchando) return;
     const f = H.fb(); if (!f || !f.db) return;
     escuchando = true;
     const { db, collection, query, orderBy, limit, onSnapshot, doc } = f;
-    onSnapshot(query(collection(db, 'ingresos'), orderBy('creado', 'desc'), limit(300)), sn => {
+    desuscribir.push(onSnapshot(query(collection(db, 'ingresos'), orderBy('creado', 'desc'), limit(300)), sn => {
       lista = sn.docs.map(d => ({ ...d.data(), id: d.id })); cargado = true; errorCarga = '';
+      if (abrirAlCargar) { const id = abrirAlCargar; abrirAlCargar = ''; if (lista.some(x => x.id === id)) { abrir(id); return; } }
       if (vista === 'lista') render();
-    }, e => { console.error(e); errorCarga = String(e.code || e.message || e); cargado = true; if (vista === 'lista') render(); });
-    onSnapshot(doc(db, 'config', 'ingresos_listas'), sn => {
+    }, e => { console.error(e); errorCarga = String(e.code || e.message || e); cargado = true; if (vista === 'lista') render(); }));
+    desuscribir.push(onSnapshot(doc(db, 'config', 'ingresos_listas'), sn => {
       const d = sn.exists() ? sn.data() : {};
       listas = { proveedores: Array.isArray(d.proveedores) ? d.proveedores : [], transportes: Array.isArray(d.transportes) ? d.transportes : [] };
       const a = el('ingDlProv'), b = el('ingDlTrans');
       if (a) a.innerHTML = opciones(listas.proveedores); if (b) b.innerHTML = opciones(listas.transportes);
-    }, e => console.error(e));
+    }, e => console.error(e)));
+  }
+
+  // ── Avisos al celu (por el Worker, con el mismo sistema de notificaciones de Mensajes) ──
+  // 'nuevo': a quienes pidieron enterarse de cada ingreso. 'diferencias': a quien lo cargó y a quienes lo pidieron.
+  async function avisar(id, tipo) {
+    try {
+      const u = H.user && H.user(); if (!u || !H.worker) return;
+      const tk = await u.getIdToken();
+      await fetch(H.worker + '/push/ingreso', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tk }, body: JSON.stringify({ id, tipo }) });
+    } catch (e) { console.error('aviso ingreso', e); }
+  }
+  async function cargarMisAvisos() {
+    try { const { db, doc, getDoc } = H.fb(); const d = await getDoc(doc(db, 'perfiles', miUid())); const a = (d.exists() && d.data().avisosIngresos) || {}; misAvisos = { nuevos: !!a.nuevos, diferencias: !!a.diferencias }; }
+    catch (e) { console.error(e); misAvisos = { nuevos: false, diferencias: false }; }
+  }
+  async function guardarMisAvisos() {
+    try { const { db, doc, setDoc } = H.fb(); await setDoc(doc(db, 'perfiles', miUid()), { avisosIngresos: misAvisos }, { merge: true }); toast('🔔 Avisos guardados', 'ok'); }
+    catch (e) { console.error(e); toast('No se pudieron guardar los avisos', 'err'); }
+  }
+  function htmlAvisos() {
+    if (!misAvisos) return '<div style="font-size:.8rem;color:var(--muted);">Cargando…</div>';
+    const chk = (k, t, d) => `<label style="display:flex;gap:8px;align-items:flex-start;font-size:.85rem;cursor:pointer;"><input type="checkbox" data-av="${k}" ${misAvisos[k] ? 'checked' : ''} style="margin-top:3px;"><span><b>${t}</b><br><span style="font-size:.74rem;color:var(--muted);">${d}</span></span></label>`;
+    return `<div style="border:1px solid var(--border);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;">
+      ${chk('nuevos', 'Cada vez que se carga un ingreso nuevo', 'Para Depósito: te llega un aviso al celu con la factura y el proveedor.')}
+      ${chk('diferencias', 'Cuando un control termina con diferencias', 'Para Compras: faltantes o sobrantes. A quien cargó el ingreso le llega siempre.')}
+      <div style="font-size:.72rem;color:var(--muted);">Los avisos llegan a los aparatos de tu usuario que tengan las notificaciones activadas (las mismas de Mensajes).</div></div>`;
+  }
+  // Marca "En control" la primera vez que alguien carga lo que llegó (una sola escritura), para que no lo agarren dos.
+  async function marcarEnControl() {
+    if (!actual || actual._nuevo || actual.estado === 'controlado' || marcadoControl === actual.id) return;
+    marcadoControl = actual.id;
+    const ec = { por: H.nombre(), uid: miUid(), desde: new Date().toISOString() };
+    if (actual.enControl && actual.enControl.uid === ec.uid) return;
+    actual.enControl = ec;
+    try { const { db, doc, setDoc } = H.fb(); await setDoc(doc(db, 'ingresos', actual.id), { enControl: ec }, { merge: true }); }
+    catch (e) { console.error('en control', e); }
+  }
+  function haceCuanto(iso) {
+    const ms = Date.now() - new Date(iso).getTime(); if (!(ms >= 0)) return '';
+    const min = Math.round(ms / 60000), h = Math.round(ms / 3600000), d = Math.floor(ms / 86400000);
+    return min < 60 ? `hace ${min} min` : h < 24 ? `hace ${h} h` : `hace ${d} día${d === 1 ? '' : 's'}`;
   }
   async function guardarDoc(ing) {
     const { db, doc, setDoc } = H.fb();
@@ -154,6 +221,8 @@
     const q = norm(busqueda);
     const filas = lista.filter(x => filtro === 'todos' || (x.estado || 'pendiente') === filtro)
       .filter(x => !q || norm([x.factura, x.proveedor, x.transporte, ...(x.items || []).map(i => i.nombre)].join(' ')).includes(q));
+    // Pendientes: los más viejos arriba (es la lista de trabajo de Depósito). El resto: los más nuevos arriba.
+    if (filtro === 'pendiente') filas.sort((a, b) => String(a.creado || '').localeCompare(String(b.creado || '')));
     const chip = (k, t) => `<button class="btn btn-sm ${filtro === k ? 'btn-primary' : 'btn-ghost'}" data-ia="filtro" data-v="${k}">${t}</button>`;
     let cuerpo;
     if (!cargado) cuerpo = '<div class="empty"><div class="icon">⏳</div><p>Cargando ingresos…</p></div>';
@@ -161,18 +230,22 @@
     else if (!filas.length) cuerpo = `<div class="empty"><div class="icon">📥</div><p>${lista.length ? 'No hay ingresos con ese filtro.' : 'Todavía no hay ingresos cargados.'}</p></div>`;
     else cuerpo = filas.map(x => {
       const tt = totales(x), prods = (x.items || []).length;
-      const col = x.estado === 'controlado' ? (x.conDif ? 'var(--amber-text,#b7791f)' : 'var(--green-text,#2f855a)') : 'var(--muted)';
+      const enCtrl = x.estado !== 'controlado' && x.enControl;
+      const col = x.estado === 'controlado' ? (x.conDif ? 'var(--amber-text,#b7791f)' : 'var(--green-text,#2f855a)') : enCtrl ? 'var(--blue-text,#2563eb)' : 'var(--muted)';
+      const est = enCtrl ? `🔍 En control · ${esc(x.enControl.por || '')}` : esc(estadoTxt(x));
+      const espera = x.estado !== 'controlado' && x.creado ? `<div style="font-size:.68rem;color:var(--muted);font-weight:600;">${esc(haceCuanto(x.creado))}</div>` : '';
       return `<div class="stbl-row" style="grid-template-columns:1fr auto;gap:8px;cursor:pointer;" data-ia="abrir" data-id="${esc(x.id)}">
         <div style="min-width:0;"><div class="rname" style="white-space:normal;">Factura ${esc(x.factura || '—')} · ${esc(x.proveedor || '—')}</div>
         <div class="rsku">${esc(fechaAR(x.fecha))}${x.transporte ? ' · 🚚 ' + esc(x.transporte) : ''} · ${prods} producto${prods === 1 ? '' : 's'} · ${tt.esperado} u.${tt.recibido != null ? ' (llegaron ' + tt.recibido + ')' : ''} · cargó ${esc(x.creadoPor || '—')}</div></div>
-        <div style="font-size:.72rem;font-weight:700;color:${col};text-align:right;white-space:nowrap;">${esc(estadoTxt(x))}</div></div>`;
+        <div style="font-size:.72rem;font-weight:700;color:${col};text-align:right;white-space:nowrap;">${est}${espera}</div></div>`;
     }).join('');
     return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
         <div style="font-weight:800;font-size:1.05rem;">📥 Ingresos de mercadería</div>
-        <div style="display:flex;gap:6px;">${H.isAdmin() ? '<button class="btn btn-ghost btn-sm" data-ia="listas">📋 Proveedores y transportes</button>' : ''}<button class="btn btn-primary btn-sm" data-ia="nuevo">➕ Nuevo ingreso</button></div></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-ghost btn-sm" data-ia="avisos">🔔 Avisos</button>${H.isAdmin() ? '<button class="btn btn-ghost btn-sm" data-ia="listas">📋 Proveedores y transportes</button>' : ''}<button class="btn btn-primary btn-sm" data-ia="nuevo">➕ Nuevo ingreso</button></div></div>
       <div style="font-size:.76rem;color:var(--muted);">Compras carga la factura y lo que tiene que llegar; Depósito controla lo que llegó. No cambia el stock: la mercadería entra al escanearla en los sectores.</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">${chip('pendiente', `⏳ Pendientes (${n('pendiente')})`)}${chip('controlado', `✅ Controlados (${n('controlado')})`)}${chip('todos', 'Todos')}
         <input class="inp" id="ingBuscarLista" placeholder="🔎 Factura, proveedor o producto" value="${esc(busqueda)}" style="flex:1;min-width:180px;"></div>
+      <div id="ingPanelAvisos">${panelAvisos ? htmlAvisos() : ''}</div>
       <div id="ingPanelListas"></div>
       <div class="stbl">${cuerpo}</div>`;
   }
@@ -195,6 +268,8 @@
     const cab = `<div style="display:flex;gap:10px;flex-wrap:wrap;">${campo('fecha', 'Fecha', 'type="date"')}${campo('factura', 'N° de factura')}${campo('proveedor', 'Proveedor', 'list="ingDlProv" autocomplete="off"')}${campo('transporte', 'Transporte', 'list="ingDlTrans" autocomplete="off"')}</div>
       <datalist id="ingDlProv">${opciones(listas.proveedores)}</datalist><datalist id="ingDlTrans">${opciones(listas.transportes)}</datalist>`;
     const est = a._nuevo ? '' : `<div style="font-size:.76rem;color:var(--muted);">${esc(estadoTxt(a))} · cargó ${esc(a.creadoPor || '—')} el ${esc(fechaHoraAR(a.creado))}${a.control ? ` · controló ${esc(a.control.por)} el ${esc(fechaHoraAR(a.control.fecha))}` : ''}</div>`;
+    const otro = vista === 'controlar' && !ver && a.enControl && a.enControl.uid && a.enControl.uid !== miUid()
+      ? `<div style="font-size:.8rem;padding:8px 10px;border-radius:8px;background:rgba(245,158,11,.15);border:1px solid rgba(245,158,11,.5);">⚠️ Lo está controlando <b>${esc(a.enControl.por || 'otra persona')}</b> (${esc(haceCuanto(a.enControl.desde))}). Fijate con esa persona antes de seguir.</div>` : '';
     const ayuda = vista === 'controlar' && !ver ? '<div style="font-size:.78rem;padding:8px 10px;border-radius:8px;background:var(--surface2);">Contá lo que llegó y cargalo en <b>Llegó</b>. Si todo vino bien, tocá <b>Todo llegó bien</b>. El reparto se ajusta a lo que llegó.</div>' : '';
     const items = (a.items || []).map((it, i) => htmlItem(it, i)).join('');
     const agregar = ed ? '<div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-ghost btn-sm" data-ia="agregar" data-v="repo">🔁 Agregar reposición</button><button class="btn btn-ghost btn-sm" data-ia="agregar" data-v="nuevo">🆕 Agregar ingreso nuevo</button></div>' : '';
@@ -212,7 +287,7 @@
     if (!a._nuevo && (a.estado !== 'controlado' || H.isAdmin())) otras += '<button class="btn btn-ghost btn-sm" data-ia="eliminar">🗑 Eliminar</button>';
     return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
         <button class="btn btn-ghost btn-sm" data-ia="volver">← Volver</button><div style="font-weight:800;font-size:1.02rem;flex:1;">${tit}</div><div style="display:flex;gap:6px;flex-wrap:wrap;">${imp}</div></div>
-      ${est}${cab}${ayuda}${items}${agregar}
+      ${est}${cab}${otro}${ayuda}${items}${agregar}
       ${obsCampo('obs', 'Observaciones de Compras', ed)}${vista === 'controlar' || (a.control && a.control.obs) ? obsCampo('obsControl', 'Observaciones del control', puedeContar()) : ''}
       <div id="ingTotales" style="font-size:.85rem;font-weight:700;">${htmlTotales(tt)}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">${acciones}</div>
@@ -301,6 +376,7 @@
   }
   function abrir(id) {
     const x = lista.find(y => y.id === id); if (!x) return;
+    marcadoControl = null;
     actual = JSON.parse(JSON.stringify(x));
     vista = x.estado === 'controlado' ? 'ver' : 'controlar';
     render();
@@ -351,11 +427,13 @@
     guardando = true; render();
     const ahora = new Date().toISOString(), yo = H.nombre();
     const o = limpiarParaGuardar(actual);
-    if (actual._nuevo) { o.creado = ahora; o.creadoPor = yo; } else { o.editado = ahora; o.editadoPor = yo; }
+    const esNuevo = !!actual._nuevo;
+    if (esNuevo) { o.creado = ahora; o.creadoPor = yo; o.creadoPorUid = miUid(); } else { o.editado = ahora; o.editadoPor = yo; }
     try {
       await guardarDoc(o);
       await sumarALista('proveedores', o.proveedor); await sumarALista('transportes', o.transporte);
-      toast(actual._nuevo ? '📥 Ingreso cargado: queda pendiente de control' : '💾 Cambios guardados', 'ok');
+      toast(esNuevo ? '📥 Ingreso cargado: queda pendiente de control' : '💾 Cambios guardados', 'ok');
+      if (esNuevo) avisar(o.id, 'nuevo');
       actual = null; vista = 'lista'; filtro = 'pendiente';
     } catch (e) { console.error(e); toast('No se pudo guardar: ' + (e.code || e.message || e), 'err'); }
     guardando = false; render();
@@ -369,12 +447,17 @@
       const msg = o.conDif ? '¿Confirmar el control? Hay diferencias con lo esperado: quedan registradas en el comprobante.' : '¿Confirmar el control? Todo coincide con lo esperado.';
       if (!confirm(msg)) return;
       o.estado = 'controlado';
-      o.control = { por: H.nombre(), fecha: new Date().toISOString(), obs: String(obsControlDe(actual)).trim() };
-    } else if (actual._obsControl != null) o.control = { ...(o.control || {}), obsBorrador: actual._obsControl };
+      o.control = { por: H.nombre(), porUid: miUid(), fecha: new Date().toISOString(), obs: String(obsControlDe(actual)).trim() };
+      o.enControl = null;
+    } else {
+      if (actual._obsControl != null) o.control = { ...(o.control || {}), obsBorrador: actual._obsControl };
+      if (!o.enControl || o.enControl.uid !== miUid()) o.enControl = { por: H.nombre(), uid: miUid(), desde: new Date().toISOString() };
+    }
     guardando = true; render();
     try {
       await guardarDoc(o);
-      toast(confirmar ? (o.conDif ? '⚠️ Control confirmado con diferencias' : '✅ Control confirmado: todo OK') : '💾 Conteo guardado', 'ok');
+      toast(confirmar ? (o.conDif ? '⚠️ Control confirmado con diferencias: se le avisa a Compras' : '✅ Control confirmado: todo OK') : '💾 Conteo guardado', 'ok');
+      if (confirmar && o.conDif) avisar(o.id, 'diferencias');
       if (confirmar) { actual = JSON.parse(JSON.stringify(o)); vista = 'ver'; } else { actual = JSON.parse(JSON.stringify(o)); }
     } catch (e) { console.error(e); toast('No se pudo guardar: ' + (e.code || e.message || e), 'err'); }
     guardando = false; render();
@@ -459,6 +542,10 @@
   // ── Eventos (delegados en el contenedor) ──
   function enlazar() {
     const box = el('ingContent'); if (!box || box._ing) return; box._ing = true;
+    box.addEventListener('change', e => {
+      const t = e.target; if (!t.dataset || !t.dataset.av || !misAvisos) return;
+      misAvisos = { ...misAvisos, [t.dataset.av]: t.checked }; guardarMisAvisos();
+    });
     box.addEventListener('click', e => {
       const b = e.target.closest('[data-ia]'); if (!b || !box.contains(b)) return;
       const a = b.dataset.ia, i = +b.dataset.i, v = b.dataset.v;
@@ -466,6 +553,7 @@
       else if (a === 'filtro') { filtro = v; render(); }
       else if (a === 'abrir') abrir(b.dataset.id);
       else if (a === 'volver') { if (vista === 'editar' && actual && actual._nuevo && actual.items.length && !confirm('¿Salir sin guardar este ingreso?')) return; actual = null; vista = 'lista'; render(); }
+      else if (a === 'avisos') { panelAvisos = !panelAvisos; const p = el('ingPanelAvisos'); if (p) p.innerHTML = panelAvisos ? htmlAvisos() : ''; if (panelAvisos && !misAvisos) cargarMisAvisos().then(() => { const q = el('ingPanelAvisos'); if (q && panelAvisos) q.innerHTML = htmlAvisos(); }); }
       else if (a === 'listas') { const p = el('ingPanelListas'); if (p) p.innerHTML = p.innerHTML ? '' : htmlListas(); }
       else if (a === 'quitarLista') { if (confirm(`¿Quitar "${v}" de la lista?`)) quitarDeLista(b.dataset.c, v).then(() => { const p = el('ingPanelListas'); if (p) p.innerHTML = htmlListas(); }); }
       else if (a === 'agregar') agregarItem(v);
@@ -476,7 +564,7 @@
       else if (a === 'talles') agregarTalles(i);
       else if (a === 'todoA') { const ds = deps(); actual.items[i].talles.forEach(t => { const r = {}; ds.forEach(d => { r[d] = d === v ? base(t) : 0; }); t.reparto = r; }); render(); }
       else if (a === 'guardar') guardarCarga();
-      else if (a === 'todoBien') { actual.items.forEach(it => it.talles.forEach(t => { t.recibido = t.esperado; })); render(); }
+      else if (a === 'todoBien') { actual.items.forEach(it => it.talles.forEach(t => { t.recibido = t.esperado; })); marcarEnControl(); render(); }
       else if (a === 'confirmar') guardarControl(true);
       else if (a === 'guardarConteo') guardarControl(false);
       else if (a === 'ir') { vista = v; render(); }
@@ -495,7 +583,7 @@
         if (f === 'nombre') { it.nombre = t.value; return; }
         const tl = it.talles[+t.dataset.ij]; if (!tl) return;
         if (f === 'esp') tl.esperado = ent(t.value);
-        else if (f === 'rec') tl.recibido = String(t.value).trim() === '' ? null : ent(t.value);
+        else if (f === 'rec') { tl.recibido = String(t.value).trim() === '' ? null : ent(t.value); marcarEnControl(); }
         else if (f.startsWith('rep:')) { tl.reparto = { ...(tl.reparto || {}), [f.slice(4)]: ent(t.value) }; }
         actualizarFila(+t.dataset.ii, +t.dataset.ij);
       }
@@ -518,15 +606,24 @@
   }
 
   window.Ingresos = {
-    iniciar(h) { H = h; estilo(); enlazar(); },
+    iniciar(h) { H = h; estilo(); enlazar(); escucharPendientes(); },
     render() { if (!H) return; estilo(); enlazar(); render(); },
-    // Para que Stock/otras pantallas puedan saber cuántos hay pendientes (globito en la pestaña).
-    pendientes: () => lista.filter(x => (x.estado || 'pendiente') === 'pendiente').length,
+    detener,
+    // Cantidad de ingresos pendientes de control (lo que muestra la pestaña)
+    pendientes: () => pend.length,
+    // Al tocar un aviso de ingreso: abre la pestaña (y el ingreso, si se sabe cuál)
+    abrirDesdeAviso(id) {
+      id = String(id || '').replace(/[^A-Za-z0-9_]/g, '');
+      if (id && !lista.some(y => y.id === id)) abrirAlCargar = id; // todavía no llegó la lista: se abre cuando llegue
+      window.switchTab && window.switchTab('ingresos');
+      if (id && lista.some(y => y.id === id)) abrir(id);
+    },
     _test: {
       talleCmp, parsearTalles, repartir, totales, conDiferencias, buscarProductos, problemasCarga, limpiarParaGuardar,
       htmlHojaControl, htmlHojaReparto, htmlComprobante,
       set(o) { if ('lista' in o) { lista = o.lista; cargado = true; } if ('actual' in o) actual = o.actual; if ('vista' in o) vista = o.vista; if ('listas' in o) listas = o.listas; },
-      get: () => ({ lista, actual, vista, listas }),
+      get: () => ({ lista, actual, vista, listas, pend }),
+      setPend(p) { pend = p; actualizarContador(); },
     },
   };
 })();

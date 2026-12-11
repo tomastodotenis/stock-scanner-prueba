@@ -11,8 +11,11 @@ async function preparar(page) {
   await page.evaluate(() => {
     window.__escrito = {}; window.__borrado = []; window.__abiertas = [];
     const fbFalso = {
-      db: {}, doc: (db, col, id) => col + '/' + id, collection: (db, c) => c, query: (...a) => a, orderBy: () => 0, limit: () => 0,
-      onSnapshot: (q, ok) => { ok({ docs: [], exists: () => false, data: () => ({}) }); return () => {}; }, setDoc: async (ref, data) => { window.__escrito[ref] = JSON.parse(JSON.stringify(data)); },
+      db: {}, doc: (db, col, id) => col + '/' + id, collection: (db, c) => c, query: (...a) => a, orderBy: () => 0, limit: () => 0, where: () => 0,
+      getDoc: async ref => ({ exists: () => !!window.__escrito[ref], data: () => window.__escrito[ref] }),
+      onSnapshot: (q, ok) => { ok({ docs: [], exists: () => false, data: () => ({}) }); return () => {}; },
+      // setDoc con merge: se suma a lo que ya había
+      setDoc: async (ref, data, o) => { const d = JSON.parse(JSON.stringify(data)); window.__escrito[ref] = o && o.merge ? { ...(window.__escrito[ref] || {}), ...d } : d; window.__merges = (window.__merges || []).concat(o && o.merge ? [[ref, d]] : []); },
       deleteDoc: async ref => { window.__borrado.push(ref); }, arrayUnion: (...v) => ({ union: v }), arrayRemove: (...v) => ({ remove: v }),
     };
     const cat = {
@@ -28,7 +31,9 @@ async function preparar(page) {
     Ingresos.iniciar({ fb: () => fbFalso, esc: s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
       toast: (m, t) => { window.__toast = [m, t]; }, nombre: () => 'Compras Ana', isAdmin: () => window.__admin,
       depositos: () => ({ local: { id: 'local', nombre: 'Depósito Local' }, soler: { id: 'soler', nombre: 'Depósito Soler' } }),
-      catalog: () => cat, stockEn: (d, k) => (stock[d] || {})[k] || 0 });
+      catalog: () => cat, stockEn: (d, k) => (stock[d] || {})[k] || 0,
+      user: () => ({ uid: window.__uid || 'U_COMPRAS', getIdToken: async () => 'TK' }), worker: 'https://worker', puede: () => true });
+    window.__avisos = []; window.fetch = async (u, o) => { window.__avisos.push([String(u), JSON.parse(o.body), o.headers.authorization]); return new Response('{}'); };
     window.open = () => { const w = { html: '', document: { open() {}, write(h) { w.html += h; }, close() {} } }; window.__abiertas.push(w); return w; };
   });
 }
@@ -98,7 +103,7 @@ test('Ingresos: Compras carga la factura, Depósito controla, y se imprimen las 
     await escribir(page, '[data-ii="1"][data-ij="0"][data-f="esp"]', '3');
     await clic(page, '[data-ia="todoA"][data-i="1"][data-v="local"]');
     await clic(page, '[data-ia="guardar"]');
-    await page.waitForFunction(() => Object.keys(window.__escrito).some(k => k.startsWith('ingresos/')));
+    await page.waitForFunction(() => Object.keys(window.__escrito).some(k => k.startsWith('ingresos/')), null, { timeout: 5000 }).catch(async e => { console.log('TOAST', await page.evaluate(() => window.__toast), errores); throw e; });
     const g = await page.evaluate(() => { const k = Object.keys(window.__escrito).find(x => x.startsWith('ingresos/')); return { doc: window.__escrito[k], listas: window.__escrito['config/ingresos_listas'] }; });
     assert.equal(g.doc.estado, 'pendiente'); assert.equal(g.doc.creadoPor, 'Compras Ana'); assert.equal(g.doc.proveedor, 'Asics Argentina');
     assert.deepEqual(g.doc.items.map(i => [i.tipo, i.nombre, i.talles.map(t => [t.talle, t.esperado, t.reparto])]), [
@@ -107,13 +112,17 @@ test('Ingresos: Compras carga la factura, Depósito controla, y se imprimen las 
     ], 'guarda solo los talles que llegan, con su reparto');
     assert.deepEqual(g.doc.totales, { esperado: 11, recibido: null });
     assert.ok(g.listas, 'el proveedor/transporte nuevo se suma a la lista');
-    assert.equal(await page.evaluate(() => Ingresos.pendientes()), 1);
+    assert.equal(g.doc.creadoPorUid, 'U_COMPRAS');
+    assert.deepEqual(await page.evaluate(() => window.__avisos.map(a => [a[0], a[1], a[2]])), [['https://worker/push/ingreso', { id: g.doc.id, tipo: 'nuevo' }, 'Bearer TK']], 'avisa a Depósito');
+    await page.evaluate(() => { window.__uid = 'U_DEPO'; });
     // ── Depósito: controla ──
     await clic(page, '[data-ia="abrir"]');
     await clic(page, '[data-ia="confirmar"]');
     assert.match(await page.evaluate(() => window.__toast[0]), /Falta cargar lo que llegó/);
     await clic(page, '[data-ia="todoBien"]');
     await escribir(page, '[data-ii="0"][data-ij="0"][data-f="rec"]', '5'); // faltó 1
+    const enCtrl = await page.evaluate(() => (window.__merges || []).filter(m => m[0].startsWith('ingresos/') && m[1].enControl).map(m => m[1].enControl.uid));
+    assert.deepEqual(enCtrl, ['U_DEPO'], 'queda marcado "En control" una sola vez');
     const dif = await page.evaluate(() => document.querySelector('#ingContent tr[data-row="0-0"] [data-o="dif"]').textContent);
     assert.equal(dif, '⬇️ -1');
     // Imprimir la hoja de control y la de reparto antes de confirmar
@@ -124,6 +133,8 @@ test('Ingresos: Compras carga la factura, Depósito controla, y se imprimen las 
     await page.waitForFunction(() => { const k = Object.keys(window.__escrito).find(x => x.startsWith('ingresos/')); return window.__escrito[k].estado === 'controlado'; });
     const c = await page.evaluate(() => { const k = Object.keys(window.__escrito).find(x => x.startsWith('ingresos/')); return window.__escrito[k]; });
     assert.equal(c.conDif, true); assert.equal(c.control.por, 'Compras Ana'); assert.equal(c.control.obs, 'Caja golpeada');
+    assert.equal(c.control.porUid, 'U_DEPO'); assert.equal(c.enControl, null);
+    assert.deepEqual(await page.evaluate(() => window.__avisos.map(a => a[1].tipo)), ['nuevo', 'diferencias'], 'con diferencias le avisa a Compras');
     assert.deepEqual(c.items[0].talles[0].reparto, { local: 4, soler: 1 }, 'el reparto se ajusta a lo que llegó');
     assert.deepEqual(c.totales, { esperado: 11, recibido: 10 });
     await clic(page, '[data-ia="imprimir"][data-v="comprobante"]');
@@ -136,6 +147,46 @@ test('Ingresos: Compras carga la factura, Depósito controla, y se imprimen las 
     // Controlado: ya no se edita, y solo el admin puede reabrir
     const ver = await page.evaluate(() => ({ inputs: document.querySelectorAll('#ingContent input[data-ii]').length, reabrir: !!document.querySelector('#ingContent [data-ia="reabrir"]'), eliminar: !!document.querySelector('#ingContent [data-ia="eliminar"]') }));
     assert.deepEqual(ver, { inputs: 0, reabrir: false, eliminar: false });
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('Ingresos: contador en la pestaña, lista de pendientes (más viejos arriba, en control) y elegir avisos', async () => {
+  const { page, errores, cerrar } = await abrirApp({});
+  try {
+    await preparar(page);
+    const r = await page.evaluate(async () => {
+      if (!document.querySelector('.tab[data-tab="ingresos"]')) document.body.insertAdjacentHTML('beforeend', '<div class="tab" data-tab="ingresos">📥 Ingresos</div>');
+      const tab = document.querySelector('.tab[data-tab="ingresos"]');
+      const T = Ingresos._test;
+      T.setPend([{ id: 'a' }, { id: 'b' }]); const conDos = tab.textContent;
+      T.setPend([]); const sinNada = tab.textContent;
+      const hace = h => new Date(Date.now() - h * 3600000).toISOString();
+      Ingresos.render(); // arranca las escuchas (en la prueba llegan vacías) antes de cargar la lista de ejemplo
+      T.set({ vista: 'lista', lista: [
+        { id: 'nuevo', estado: 'pendiente', factura: 'F-NUEVA', proveedor: 'P', creado: hace(1), items: [] },
+        { id: 'viejo', estado: 'pendiente', factura: 'F-VIEJA', proveedor: 'P', creado: hace(50), items: [], enControl: { por: 'Juan', uid: 'OTRO', desde: hace(2) } },
+      ] });
+      Ingresos.render();
+      const filas = [...document.querySelectorAll('#ingContent [data-ia="abrir"]')].map(f => f.textContent.replace(/\s+/g, ' '));
+      // Abrir el que está controlando otro: aparece el aviso
+      document.querySelector('#ingContent [data-ia="abrir"][data-id="viejo"]').click();
+      const aviso = document.getElementById('ingContent').textContent.includes('Lo está controlando Juan');
+      document.querySelector('#ingContent [data-ia="volver"]').click();
+      // Avisos: se guardan en el perfil de cada uno
+      document.querySelector('#ingContent [data-ia="avisos"]').click();
+      await new Promise(r => setTimeout(r, 50));
+      const cb = document.querySelector('#ingContent [data-av="nuevos"]');
+      cb.checked = true; cb.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 50));
+      return { conDos, sinNada, filas, aviso, perfil: window.__escrito['perfiles/U_COMPRAS'] };
+    });
+    assert.equal(r.conDos, '📥 Ingresos (2)');
+    assert.equal(r.sinNada, '📥 Ingresos');
+    assert.match(r.filas[0], /F-VIEJA.*En control · Juan.*hace 2 días/, 'el más viejo arriba, con quién lo controla');
+    assert.match(r.filas[1], /F-NUEVA.*Pendiente de control.*hace 1 h/);
+    assert.ok(r.aviso);
+    assert.deepEqual(r.perfil, { avisosIngresos: { nuevos: true, diferencias: false } });
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
