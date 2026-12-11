@@ -17,11 +17,10 @@
   <meta name="application-name" content="Tomidoo" />
   <meta name="apple-mobile-web-app-title" content="Tomidoo" />
   <script src="avisos.js?v=1" defer></script>
-  <script src="planilla.js?v=9" defer></script>
+  <script src="planilla.js?v=10" defer></script>
   <script src="deposito.js?v=2" defer></script>
-  <script src="ingresos.js?v=1" defer></script>
   <script src="operador.js?v=3" defer></script>
-  <script src="menu.js?v=8" defer></script>
+  <script src="menu.js?v=7" defer></script>
   <script src="mensajes.js?v=1" defer></script>
   <script src="llamadas.js?v=6" defer></script>
   <script src="salud.js?v=1" defer></script>
@@ -452,7 +451,6 @@
     <div class="tab" data-tab="alertas" id="tabAlertas" style="display:none;">⚙️ Config. Alertas</div>
     <div class="tab" data-tab="auditoria" id="tabAuditoria" style="display:none;">🧮 Auditoría</div>
     <div class="tab" data-tab="meli" id="tabMeli" style="display:none;">🔗 MeLi Sync</div>
-    <div class="tab" data-tab="ingresos">📥 Ingresos</div>
     <div class="tab" data-tab="deposito" id="tabDeposito" style="display:none;">📦 Depósito</div>
   </div>
 
@@ -1409,9 +1407,6 @@
     </div>
   </div>
 
-  <div class="page" id="page-ingresos">
-    <div style="padding:13px 15px;display:flex;flex-direction:column;gap:11px;" id="ingContent"></div>
-  </div>
   <div class="page" id="page-deposito">
     <div style="padding:13px 15px;display:flex;flex-direction:column;gap:11px;" id="depContent"></div>
   </div>
@@ -1603,7 +1598,7 @@ window.toggleTema=function(){
   aplicarTema(t);
 };
 aplicarTema(document.documentElement.getAttribute('data-theme')||'oscuro');
-const APP_BUILD = '2026121002';
+const APP_BUILD = '2026121101';
 async function checkForUpdate(){
   try{
     const res = await fetch(location.pathname + '?_v=' + Date.now(), { cache: 'no-store' });
@@ -2309,7 +2304,6 @@ window.switchTab=function(name){
   if(name==='auditoria')renderAuditoria();
   if(name==='meli')renderMeliTab();
   if(name==='deposito')renderDeposito();
-  if(name==='ingresos'&&window.Ingresos)window.Ingresos.render();
   if(name==='mapa')renderMapa();
   if(name==='mensajes')msgRender();
   if(name==='solicitudes')solRender();
@@ -7692,7 +7686,6 @@ function startMensajeria(){
   msgIniciarAvisos();
   iniciarPlanilla();
   iniciarDeposito();
-  iniciarIngresos();
   iniciarOperador();
   iniciarMenu();
   msgRegistrarPush();
@@ -7719,11 +7712,6 @@ function iniciarDeposito(){
   if(!window.Deposito)return;
   window.Deposito.iniciar({fb,escHtml,showToast:(...a)=>showToast(...a),nombre:getDisplayName,build:APP_BUILD,
     isAdmin:()=>isAdmin,depositos:()=>depositos,sectoresDB:()=>sectoresDB,catalog:()=>catalog});
-}
-function iniciarIngresos(){
-  if(!window.Ingresos)return;
-  window.Ingresos.iniciar({fb,esc:escHtml,toast:(...a)=>showToast(...a),nombre:getDisplayName,isAdmin:()=>isAdmin,
-    depositos:()=>depositos,catalog:()=>catalog,stockEn:(d,k)=>getStockInDep(d,k)});
 }
 function iniciarPlanilla(){
   if(!window.Planilla)return;
