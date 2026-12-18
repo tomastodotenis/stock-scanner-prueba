@@ -268,7 +268,8 @@
       : `<div style="flex:1;min-width:150px;font-size:.74rem;font-weight:700;">${lbl}<div style="font-size:.95rem;font-weight:600;">${esc(k === 'fecha' ? fechaAR(a[k]) : a[k]) || '—'}</div></div>`;
     const cab = `<div style="display:flex;gap:10px;flex-wrap:wrap;">${campo('fecha', 'Fecha', 'type="date"')}${campo('factura', 'N° de factura')}${campo('proveedor', 'Proveedor', 'list="ingDlProv" autocomplete="off"')}${campo('transporte', 'Transporte', 'list="ingDlTrans" autocomplete="off"')}</div>
       <datalist id="ingDlProv">${opciones(listas.proveedores)}</datalist><datalist id="ingDlTrans">${opciones(listas.transportes)}</datalist>`;
-    const FI = window.FacturaIngreso;
+    // Adjuntar/leer la factura: por ahora solo en el entorno de PRUEBA (window.FORZAR_PRUEBA lo pone entorno.js de esa copia)
+    const FI = window.FORZAR_PRUEBA ? window.FacturaIngreso : null;
     let fac = '';
     if (FI && ed) {
       const yaTiene = a.archivo ? `<button class="btn btn-ghost btn-sm" data-ia="verFactura">📎 Ver factura (${esc(a.archivo.nombre || 'archivo')})</button>` : '';
@@ -311,11 +312,13 @@
     const u = l.items.reduce((n, it) => n + it.talles.reduce((m, t) => m + t.esperado, 0), 0);
     const cab = [l.factura && `Factura <b>${esc(l.factura)}</b>`, l.proveedor && `de <b>${esc(l.proveedor)}</b>`, l.fecha && `del ${esc(fechaAR(l.fecha))}`].filter(Boolean).join(' ');
     const prods = l.items.length ? `<div style="margin-top:4px;">${l.items.map(it => `• ${esc(it.nombre)}: ${it.talles.map(t => `${esc(t.talle)} ×${t.esperado}`).join(', ')}`).join('<br>')}</div>` : '';
+    const nl = l.nuevos || [], un = nl.reduce((n, it) => n + it.talles.reduce((m, t) => m + t.esperado, 0), 0);
+    const nuevos = nl.length ? `<div style="margin-top:6px;">🆕 <b>${nl.length} producto${nl.length === 1 ? '' : 's'} que todavía no ${nl.length === 1 ? 'está' : 'están'} en el catálogo</b> (${un} unidades): ${nl.length === 1 ? 'se carga' : 'se cargan'} como ingreso nuevo, con el nombre de la factura (podés corregirlo).<div style="margin-top:3px;">${nl.map(it => `• ${esc(it.nombre)}${it.codigo ? ` <span style="color:var(--muted);">(${esc(it.codigo)})</span>` : ''}: ${it.talles.map(t => `${esc(t.talle)} ×${t.esperado}`).join(', ')}`).join('<br>')}</div></div>` : '';
     const sin = l.sinReconocer.length ? `<details style="margin-top:6px;"><summary>⚠️ ${l.sinReconocer.length} ${l.sinReconocer.length === 1 ? 'renglón' : 'renglones'} de productos que no se reconocieron (cargalos a mano)</summary><div style="font-family:monospace;font-size:.72rem;white-space:pre-wrap;margin-top:4px;">${l.sinReconocer.map(esc).join('\n')}</div></details>` : '';
     return `<div style="font-size:.8rem;padding:9px 11px;border-radius:9px;background:rgba(34,197,94,.1);border:1px solid rgba(34,197,94,.4);">
         📖 <b>Leí la factura:</b> ${cab || 'no encontré número ni proveedor'}. ${l.items.length ? `Reconocí <b>${l.items.length} producto${l.items.length === 1 ? '' : 's'}</b> (${u} unidades).` : 'No reconocí productos del catálogo.'}
-        ${prods}${sin}
-        <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">${(l.items.length || l.factura || l.proveedor) ? '<button class="btn btn-primary btn-sm" data-ia="aplicarLectura">✅ Completar el ingreso con esto</button>' : ''}<button class="btn btn-ghost btn-sm" data-ia="cerrarLectura">Cerrar</button></div>
+        ${prods}${nuevos}${sin}
+        <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">${(l.items.length || (l.nuevos || []).length || l.factura || l.proveedor) ? '<button class="btn btn-primary btn-sm" data-ia="aplicarLectura">✅ Completar el ingreso con esto</button>' : ''}<button class="btn btn-ghost btn-sm" data-ia="cerrarLectura">Cerrar</button></div>
       </div>`;
   }
   async function elegirArchivo(file) {
@@ -324,9 +327,7 @@
     const FI = window.FacturaIngreso; if (!FI) { render(); return; }
     leyendo = true; render();
     try {
-      const cat = H.catalog() || {};
-      const buscar = c => { const e = cat[c]; return e && e.name && e.canonical ? { nombre: e.name, talle: e.talle || '', key: e.canonical, sku: e.sku || '' } : null; };
-      lectura = await FI.leer(file, buscar, listas.proveedores);
+      lectura = await FI.leer(file, H.catalog() || {}, listas.proveedores);
     } catch (e) { console.error(e); lectura = { noSePuede: 'No se pudo leer la factura (' + (e.message || e) + '). Queda adjunta igual.' }; }
     leyendo = false; render();
   }
@@ -342,6 +343,16 @@
         const ya = it.talles.find(x => (t.key && x.key === t.key) || norm(x.talle) === norm(t.talle));
         if (ya) ya.esperado = t.esperado;
         else it.talles.push({ talle: t.talle, key: t.key, sku: t.sku, esperado: t.esperado, recibido: null, reparto: {} });
+      }
+      it.talles.sort((a, b) => talleCmp(a.talle, b.talle));
+    }
+    for (const ln of (l.nuevos || [])) {
+      const nombre = ln.nombre + (ln.codigo ? ` (cód. ${ln.codigo})` : '');
+      let it = actual.items.find(x => x.tipo === 'nuevo' && x.nombre === nombre);
+      if (!it) { it = { id: nuevoId('it_'), tipo: 'nuevo', nombre, talles: [] }; actual.items.push(it); }
+      for (const t of ln.talles) {
+        const ya = it.talles.find(x => norm(x.talle) === norm(t.talle));
+        if (ya) ya.esperado = t.esperado; else it.talles.push({ talle: t.talle, key: null, sku: '', esperado: t.esperado, recibido: null, reparto: {} });
       }
       it.talles.sort((a, b) => talleCmp(a.talle, b.talle));
     }
