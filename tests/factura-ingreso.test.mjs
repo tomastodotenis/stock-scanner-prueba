@@ -233,3 +233,68 @@ test('Factura: SKU cargado con un dígito mal en el catálogo, y colores con el 
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
+
+test('Ingresos: proveedor deducido por la marca y cambiar la factura reemplaza lo que puso la lectura anterior', async () => {
+  const { page, errores, cerrar } = await abrirApp({});
+  try {
+    await page.addScriptTag({ path: resolve(raiz, 'factura-ingreso.js') });
+    await page.addScriptTag({ path: resolve(raiz, 'ingresos.js') });
+    const r = await page.evaluate(async () => {
+      const snaps = [];
+      const fb = { db: {}, doc: (db, ...p) => p.join('/'), setDoc: async () => {}, getDoc: async () => ({ exists: () => false, data: () => ({}) }), deleteDoc: async () => {},
+        collection: (db, c) => c, query: (c) => c, where: () => 0, orderBy: () => 0, limit: () => 0,
+        onSnapshot: (q, cb) => { if (q === 'ingresos') snaps.push(cb); return () => {}; }, serverTimestamp: () => 0, arrayUnion: (...v) => v };
+      const cat = { VLA1: { name: 'Bocha Vlack', sku: 'VLA46H6400FUCSIA', talle: '', canonical: 'v1', barcode: 'v1' }, VLA46H6400FUCSIA: { name: 'Bocha Vlack', sku: 'VLA46H6400FUCSIA', talle: '', canonical: 'v1', barcode: 'v1' },
+        HKA1: { name: 'Zapa Hoka', sku: 'HKA1162012RRCK6', talle: '6', canonical: 'h1', barcode: 'h1' }, HKA1162012RRCK6: { name: 'Zapa Hoka', sku: 'HKA1162012RRCK6', talle: '6', canonical: 'h1', barcode: 'h1' } };
+      window.FORZAR_PRUEBA = true;
+      document.body.insertAdjacentHTML('beforeend', '<div id="ingContent"></div>');
+      Ingresos.iniciar({ fb: () => fb, esc: s => String(s == null ? '' : s), toast: () => {}, nombre: () => 'Tomi', isAdmin: () => true,
+        depositos: () => ({ d1: { nombre: 'Soler' } }), catalog: () => cat, stockEn: () => 0, user: () => ({ uid: 'U' }), worker: () => '', puede: () => true });
+      Ingresos._test.set({ lista: [{ id: 'x', proveedor: 'Vlack Hockey', items: [{ talles: [{ sku: 'VLA26F0902NEG', esperado: 3 }] }] }] });
+      const F = Ingresos._factura, leerReal = FacturaIngreso.leer;
+      F.nuevo();
+      FacturaIngreso.leer = async (f, c) => FacturaIngreso.analizar(['A00015-00028686', 'SPORTS & ADVENTURE S.A.', '24/1-046803  W BONDI 9-1162012-RRCK-06  ***  3.00  118.40  169430.40  508291.20'], c, []);
+      await F.elegirArchivo(new File([new Uint8Array([1])], 'a.pdf', { type: 'application/pdf' })); F.aplicarLectura();
+      const a1 = { f: F.actual.factura, p: F.actual.proveedor };
+      FacturaIngreso.leer = async (f, c) => FacturaIngreso.analizar(['Cod.001 Nº00005-00008212', '24 / 02 / 2026', '3.00  BOCHA LISA  FUCSIA  46H6400  2250.  6750.00'], c, []);
+      await F.elegirArchivo(new File([new Uint8Array([1])], 'b.pdf', { type: 'application/pdf' }));
+      const resumen = document.getElementById('ingContent').textContent.replace(/\s+/g, ' ');
+      F.aplicarLectura();
+      FacturaIngreso.leer = leerReal;
+      return { a1, a2: { f: F.actual.factura, p: F.actual.proveedor, fecha: F.actual.fecha }, deducido: /por la marca de los productos/.test(resumen), hay: true };
+    });
+    assert.ok(r.hay, 'se simuló la lista de ingresos');
+    assert.deepEqual(r.a1, { f: '00015-00028686', p: 'SPORTS & ADVENTURE S.A.' });
+    assert.deepEqual(r.a2, { f: '00005-00008212', p: 'Vlack Hockey', fecha: '2026-02-24' });
+    assert.ok(r.deducido);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('Ingresos: la factura también se puede arrastrar y soltar en el recuadro', async () => {
+  const { page, errores, cerrar } = await abrirApp({});
+  try {
+    await page.addScriptTag({ path: resolve(raiz, 'factura-ingreso.js') });
+    await page.addScriptTag({ path: resolve(raiz, 'ingresos.js') });
+    const r = await page.evaluate(async () => {
+      const fb = { db: {}, doc: () => '', setDoc: async () => {}, getDoc: async () => ({ exists: () => false, data: () => ({}) }), collection: (d, c) => c, query: c => c, where: () => 0, orderBy: () => 0, limit: () => 0, onSnapshot: () => () => {}, serverTimestamp: () => 0 };
+      window.FORZAR_PRUEBA = true;
+      document.body.insertAdjacentHTML('beforeend', '<div id="ingContent"></div>');
+      Ingresos.iniciar({ fb: () => fb, esc: s => String(s == null ? '' : s), toast: () => {}, nombre: () => 'Tomi', isAdmin: () => true,
+        depositos: () => ({}), catalog: () => ({}), stockEn: () => 0, user: () => ({ uid: 'U' }), worker: () => '', puede: () => true });
+      const leerReal = FacturaIngreso.leer;
+      FacturaIngreso.leer = async () => FacturaIngreso.analizar(['Cod.001 Nº00005-00008212'], {}, []);
+      Ingresos._factura.nuevo();
+      const z = document.querySelector('[data-isoltar]');
+      const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array([1])], 'soltada.pdf', { type: 'application/pdf' }));
+      z.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      await new Promise(res => setTimeout(res, 100));
+      FacturaIngreso.leer = leerReal;
+      return { txt: document.getElementById('ingContent').textContent.replace(/\s+/g, ' '), boton: !!document.querySelector('[data-iarch]') };
+    });
+    assert.ok(r.boton, 'sigue el botón de siempre');
+    assert.match(r.txt, /soltada\.pdf/);
+    assert.match(r.txt, /Factura 00005-00008212/);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
