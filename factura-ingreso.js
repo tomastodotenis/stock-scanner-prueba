@@ -150,7 +150,14 @@
       for (let i = lo; i < cores.length && cores[i][0].startsWith(p) && out.length < 400; i++) out.push(cores[i][1]);
       return out;
     }
-    _mc = { byCode, coreExacto, conPrefijo }; _mcDe = cat;
+    // Estilo Hoka (núcleo "1171928BCKT10M"): índice por color+talle, para encontrar SKUs cargados con un dígito de más/menos/distinto
+    const porColorTalle = new Map();
+    for (const [c, ent] of cores) {
+      const mm = /^(\d{5,8})([A-Z]{2,6})(\d{1,2}M?)$/.exec(c); if (!mm) continue;
+      const k = mm[2] + '|' + mm[3]; if (!porColorTalle.has(k)) porColorTalle.set(k, []);
+      porColorTalle.get(k).push([mm[1], ent]);
+    }
+    _mc = { byCode, coreExacto, conPrefijo, porColorTalle }; _mcDe = cat;
     return _mc;
   }
   const PRECIO = /\d[\d.,]*[.,]\s?\d{2}(?!\d)/;
@@ -190,8 +197,16 @@
     }
     return { nombre: nombres[0], talle: talle.t + (talle.eu ? ' EU' : '') };
   }
+  // ¿Difieren en un solo dígito (uno de más, de menos o cambiado)?
+  function casiIgual(a, b) {
+    if (a === b) return true;
+    if (Math.abs(a.length - b.length) > 1) return false;
+    let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++;
+    if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1);
+    return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+  }
   function reconocer(linea, mc) {
-    const L = sinAc(linea).toUpperCase();
+    const L = sinAc(linea).toUpperCase().replace(/^\s*\d{2}\s*\/\s*\d\s*-\s*\d{4,}\s+/, ''); // sin el "24/1-049107" de adelante (no es código de producto)
     // Hoka y similares: "1162012-RRCK-06.5" (a veces con espacios en el medio)
     const h = /(\d{6,7})\s*-\s*([A-Z]{2,6})\s*-\s*(\d{1,2})(?:\s*[.,]\s*(5))?/.exec(L);
     if (h) {
@@ -200,6 +215,10 @@
       if (e) return { e, codigo: h[1] + '-' + h[2] };
       const g = mc.conPrefijo(h[1] + h[2]);
       if (g.length) { const r = elegir(g, linea, null, talle); if (r) return { ...r, codigo: h[1] + '-' + h[2], talle: r.e ? null : talle }; }
+      // En el catálogo el SKU puede estar cargado con un dígito mal (ej. HKA116677DMVB en vez de 1176677): mismo color y talle, modelo casi igual
+      const parecidos = (mc.porColorTalle.get(h[2] + '|' + talle) || []).filter(([mod]) => casiIgual(mod, h[1]));
+      if (parecidos.length === 1) return { e: parecidos[0][1], codigo: h[1] + '-' + h[2], aviso: `en el catálogo el SKU es ${parecidos[0][1].sku}` };
+      return null; // el código de la factura es claro: no se adivina con otros números del renglón
     }
     const tokens = L.split(/[\s/]+/).map(t => t.replace(/[^A-Z0-9]/g, '')).filter(t => t.length >= 5 && /\d/.test(t) && !/^\d{9,}$/.test(t) || /^\d{8,14}$/.test(t));
     let mejor = null;
@@ -286,7 +305,7 @@
     const sumar = (rec, cant, linea) => {
       if (rec.e) {
         const prev = porKey.get(rec.e.key);
-        if (prev) prev.cantidad += cant; else porKey.set(rec.e.key, { ...rec.e, cantidad: cant, convertido: rec.convertido || '' });
+        if (prev) prev.cantidad += cant; else porKey.set(rec.e.key, { ...rec.e, cantidad: cant, convertido: rec.convertido || '', aviso: rec.aviso || '' });
       } else {
         // se reconoció el producto pero no el talle (o el color): queda para elegir a mano
         const k = rec.nombre + '|' + (rec.talle || '?');
@@ -308,15 +327,22 @@
     }
     if (pendiente) r.sinReconocer.push(pendiente.linea.trim());
     // Agrupado por producto (nombre), con sus talles
+    // Agrupado por artículo (SKU sin el talle), no solo por nombre: en algunos catálogos varios colores tienen el mismo nombre
+    const baseSku = v => { const s = String(v.sku || '').toUpperCase(), t = String(v.talle || '').toUpperCase().replace(/\s/g, ''); return t && s.endsWith(t) ? s.slice(0, -t.length) : s; };
     const grupos = new Map();
     const agregar = (v, revisar) => {
-      if (!grupos.has(v.nombre)) grupos.set(v.nombre, { nombre: v.nombre, talles: [] });
-      grupos.get(v.nombre).talles.push({ talle: v.talle || '(sin talle)', key: v.key, sku: v.sku || '', esperado: v.cantidad, ...(revisar ? { revisar } : {}) });
+      // sin talle reconocido: va con el artículo del mismo nombre que ya se armó
+      const k = v.key ? v.nombre + '|' + baseSku(v) : ([...grupos.keys()].find(g => g.split('|')[0] === v.nombre) || v.nombre);
+      if (!grupos.has(k)) grupos.set(k, { nombre: v.nombre, base: v.key ? baseSku(v) : '', talles: [] });
+      grupos.get(k).talles.push({ talle: v.talle || '(sin talle)', key: v.key, sku: v.sku || '', esperado: v.cantidad, ...(revisar ? { revisar } : {}) });
       if (revisar) r.aRevisar++;
     };
-    for (const v of porKey.values()) agregar(v, v.convertido ? `talle pasado de ${v.convertido}` : '');
+    for (const v of porKey.values()) agregar(v, [v.convertido ? `talle pasado de ${v.convertido}` : '', v.aviso].filter(Boolean).join('; '));
     for (const v of porNombre.values()) agregar(v, 'no se reconoció el talle/color');
     r.items = [...grupos.values()];
+    // si dos artículos distintos se llaman igual, se les agrega el código para distinguirlos
+    const cuenta = {}; r.items.forEach(it => { if (it.base) cuenta[it.nombre] = (cuenta[it.nombre] || 0) + 1; });
+    r.items.forEach(it => { if (cuenta[it.nombre] > 1 && it.base) it.nombre += ` (${it.base})`; delete it.base; });
     // Lo que no está en el catálogo: producto nuevo (agrupado por modelo, con sus talles)
     const nuevos = new Map(), quedan = [];
     for (const l of r.sinReconocer) {

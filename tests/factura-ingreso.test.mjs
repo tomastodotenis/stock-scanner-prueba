@@ -205,3 +205,31 @@ test('Factura: productos que todavía no están en el catálogo se arman como in
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
+
+test('Factura: SKU cargado con un dígito mal en el catálogo, y colores con el mismo nombre', async () => {
+  const { page, errores, cerrar } = await abrirApp({});
+  try {
+    await page.addScriptTag({ path: resolve(raiz, 'factura-ingreso.js') });
+    const r = await page.evaluate(() => {
+      const cat = {};
+      const add = (sku, name, talle, bc) => { const e = { name, sku, talle, canonical: bc, barcode: bc }; cat[sku] = e; cat[bc] = e; };
+      add('HKA116677DMVB7', 'Zapatilla Hoka Mujer Speedgoat 7 GTX Malva Negro', '7', 'b1');           // al SKU le falta un 7
+      add('HKA1171928BHK8', 'Zapatilla Hoka Hombre Speedgoat 7', '8', 'b2');                            // mismo nombre, otro color
+      add('HKA1171928VRL8', 'Zapatilla Hoka Hombre Speedgoat 7', '8', 'b3');
+      add('SAL10491M', 'Medias X3 Hombre Salomon Chill Tripack M Black', 'M', 'b4');                    // no tiene que "pegarse" al 049107
+      const x = FacturaIngreso.analizar([
+        '24/1-051105  W SPEEDGOAT 7 GTX-1176677-DMVB -07  ***  6.00  138.15  197692.65  1186155.90',
+        '24/1-049107  M SPEEDGOAT 7-1171928-BCKT-08  ***  1.00  114.17  163377.27  163377.27',
+        '24/1-050007  M SPEEDGOAT 7-1171928-BHK-08  ***  2.00  114.17  163377.27  326754.54',
+        '24/1-050107  M SPEEDGOAT 7-1171928-VRL-08  ***  4.00  114.17  163377.27  653509.08'], cat, []);
+      return { items: x.items.map(it => [it.nombre, it.talles.map(t => t.talle + 'x' + t.esperado + (t.revisar ? ' (' + t.revisar + ')' : '')).join(' ')]), nuevos: x.nuevos.map(n => n.nombre) };
+    });
+    assert.deepEqual(r.items, [
+      ['Zapatilla Hoka Mujer Speedgoat 7 GTX Malva Negro', '7x6 (en el catálogo el SKU es HKA116677DMVB7)'],
+      ['Zapatilla Hoka Hombre Speedgoat 7 (HKA1171928BHK)', '8x2'],
+      ['Zapatilla Hoka Hombre Speedgoat 7 (HKA1171928VRL)', '8x4'],
+    ]);
+    assert.deepEqual(r.nuevos, ['Hombre Speedgoat 7 BCKT'], 'el BCKT no está: producto nuevo, no las medias Salomon');
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
