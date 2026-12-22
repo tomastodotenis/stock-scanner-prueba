@@ -112,7 +112,7 @@ test('Ingresos: adjuntar la factura, completar el ingreso con lo leído y guarda
   } finally { await cerrar(); }
 });
 
-test('Ingresos: en la app real (no Prueba) todavía no aparece lo de adjuntar la factura', async () => {
+test('Ingresos: en la app real (no Prueba) también está lo de adjuntar la factura', async () => {
   const { page, errores, cerrar } = await abrirApp({});
   try {
     await page.addScriptTag({ path: resolve(raiz, 'factura-ingreso.js') });
@@ -126,7 +126,7 @@ test('Ingresos: en la app real (no Prueba) todavía no aparece lo de adjuntar la
       Ingresos._factura.nuevo();
       return document.getElementById('ingContent').textContent;
     });
-    assert.doesNotMatch(r, /Adjuntar factura/);
+    assert.match(r, /Adjuntar factura/);
     assert.match(r, /Nuevo ingreso/);
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
