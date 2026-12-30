@@ -13,7 +13,7 @@ async function preparar(page, { estacion = true } = {}) {
     let n = 0;
     window._fb = {
       db: {}, doc: (db, col, id) => (col === undefined ? db + '/auto' + (++n) : col + '/' + id), collection: (db, c) => c,
-      query: (...a) => a, where: (...a) => a, serverTimestamp: () => Date.now(),
+      query: (...a) => a, where: (...a) => a, serverTimestamp: () => Date.now(), onAuthStateChanged: () => () => {},
       onSnapshot: (ref, ok) => { window.__snaps.push({ ref, ok }); return () => { window.__snaps = window.__snaps.filter(s => s.ok !== ok); }; },
       setDoc: async (ref, data, o) => { const d = JSON.parse(JSON.stringify(data)); window.__escrito[ref] = o && o.merge ? { ...(window.__escrito[ref] || {}), ...d } : d; },
     };
@@ -58,7 +58,7 @@ test('Etiquetas: con Zebra Browser Print se manda el ZPL de MeLi directo a la Ze
     assert.match(et.u, /ids=111111,222222$/);
     const w = r.pedidos.find(p => p.u.endsWith('/write'));
     assert.ok(w, 'se mandó a la impresora');
-    assert.deepEqual(JSON.parse(w.body), { device: { uid: 'Z1', name: 'ZD230' }, data: '^XA^FDETIQ^XZ\n' });
+    assert.deepEqual(JSON.parse(w.body), { device: { uid: 'Z1', name: 'ZD230' }, data: '^XA^FDETIQ^XZ' });
     assert.match(r.toasts.at(-1)[0], /2 etiquetas enviadas a ZD230/);
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
@@ -112,7 +112,7 @@ test('Etiquetas: si la Zebra no toma la impresión se descarga el archivo .zpl; 
     });
     assert.equal(r.descargas.length, 1);
     assert.match(r.descargas[0], /^etiquetas-meli-.*\.zpl$/);
-    assert.match(r.toasts[0][0], /La Zebra no tomó la impresión: se descargó el archivo/);
+    assert.match(r.toasts[0][0], /la Zebra no tomó la impresión: se descargó el archivo/i);
     assert.match(r.toasts[1][0], /MeLi no dio las etiquetas: Unable to print labels/);
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
@@ -167,7 +167,7 @@ test('Impresión a distancia: desde el celu queda el pedido y la PC de la Zebra 
     assert.equal(s.escrito['impresiones/J1'].estado, 'impresa');
     assert.equal(s.escrito['impresiones/J1'].impresora, 'ZD230');
     assert.equal(s.escrito['impresiones/J0'].estado, 'vencida');
-    assert.deepEqual(s.escritos, ['^XA^FDOK^XZ\n']);
+    assert.deepEqual(s.escritos, ['^XA^FDOK^XZ']);
     assert.match(s.toasts[0][0], /1 etiqueta de Tomi a la Zebra/);
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
@@ -302,6 +302,158 @@ test('Etiquetas: si esta PC es impresora pero la Zebra está en otra PC, el pedi
     assert.deepEqual(r.pedido.ships, ['999999']);
     assert.deepEqual(r.descargas, [], 'no descarga el archivo');
     assert.equal(r.pidioMeli, false, 'las etiquetas las trae la PC que imprime');
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('Etiquetas en lote: si un envío no se puede imprimir, salen las demás (de a tandas) y se avisa cuál falló', async () => {
+  const { page, errores, cerrar } = await abrirApp({});
+  try {
+    await preparar(page);
+    const r = await page.evaluate(async () => {
+      const ships = Array.from({ length: 12 }, (_, i) => String(500000 + i)); // el 500003 no tiene etiqueta
+      Planilla._test.data = ships.map((sh, i) => ({ id: 'r' + i, ventaId: '20000' + i, shipmentId: sh, sku: 'S' + i, titulo: 'T', unidades: 1, deposito: 'Soler', depIds: ['d'], etiqueta: 'por_imprimir' }));
+      const pedidosMeli = [], escritos = [];
+      window.fetch = async (u, o) => {
+        u = String(u);
+        if (u.includes('/etiquetas?')) {
+          const ids = new URL(u).searchParams.get('ids').split(','); pedidosMeli.push(ids.length);
+          if (ids.includes('500003')) return new Response(JSON.stringify({ error: 'Unable to print labels' }), { status: 502 });
+          return new Response(ids.map(i => `^XA^FD${i}^XZ`).join('\n'));
+        }
+        if (u.includes('/default?type=printer')) return new Response(JSON.stringify({ uid: 'Z1', name: 'ZD230' }));
+        if (u.endsWith('/write')) { escritos.push(JSON.parse(o.body).data); return new Response(''); }
+        return new Response('{}');
+      };
+      const toasts = []; window.showToast = (m, t) => toasts.push([m, t]);
+      await Planilla._test.etiquetas(ships);
+      const impresas = Planilla._test.data.filter(x => x.etiqImpresa).map(x => x.shipmentId);
+      return { pedidosMeli, escritos: escritos.map(e => (e.match(/\^FD(\d+)/g) || []).length), toasts, impresas };
+    });
+    assert.deepEqual(r.pedidosMeli, [10, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2], 'tanda de 10 rechazada → de a una; después la tanda de 2');
+    assert.deepEqual(r.escritos, [9, 2], 'a la Zebra en 2 envíos: las 9 buenas de la primera tanda y las 2 de la segunda');
+    assert.equal(r.impresas.length, 11);
+    assert.ok(!r.impresas.includes('500003'), 'la que falló no queda como impresa');
+    assert.match(r.toasts[0][0], /11 etiquetas enviadas a ZD230 · 1 no salió \(venta 200003\): Unable to print labels/);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('Impresión a distancia con una que falla: la PC de la Zebra imprime las demás y el celu marca solo esas', async () => {
+  const { page, errores, cerrar } = await abrirApp({});
+  try {
+    // PC de la Zebra
+    await preparar(page);
+    const s = await page.evaluate(async () => {
+      window.__escrito = {};
+      window.fetch = async (u, o) => {
+        u = String(u);
+        if (u.includes('/etiquetas?')) { const ids = new URL(u).searchParams.get('ids').split(','); return ids.includes('222') ? new Response(JSON.stringify({ error: 'Unable to print labels' }), { status: 502 }) : new Response(ids.map(i => `^XA^FD${i}^XZ`).join('\n')); }
+        if (u.endsWith('/default?type=printer')) return new Response(JSON.stringify({ uid: 'Z1', name: 'ZD230' }));
+        if (u.endsWith('/write')) return new Response('');
+        return new Response('{}');
+      };
+      const toasts = []; window.showToast = (m, t) => toasts.push([m, t]);
+      await Planilla._test.procesarCola([{ id: 'J9', ships: ['111', '222', '333'], estado: 'pendiente', creado: Date.now() - 10e3, por: 'Vero' }]);
+      return { doc: window.__escrito['impresiones/J9'], toasts };
+    });
+    assert.equal(s.doc.estado, 'impresa');
+    assert.deepEqual(s.doc.impresas, ['111', '333']);
+    assert.deepEqual(s.doc.errores, ['222: Unable to print labels']);
+    assert.match(s.toasts[0][0], /2 etiquetas de Vero a la Zebra · 1 no salió/);
+    // El celu que lo pidió: recibe la respuesta y marca solo las que salieron
+    const c = await page.evaluate(async (doc) => {
+      localStorage.removeItem('ss_estacion_zebra');
+      Planilla._test.guardarCon(async () => {});
+      Planilla._test.data = ['111', '222', '333'].map((sh, i) => ({ id: 'x' + i, ventaId: 'V' + i, shipmentId: sh, sku: 'S' + i, titulo: 'T', unidades: 1, deposito: 'Soler', depIds: ['d'], etiqueta: 'por_imprimir' }));
+      const toasts = []; window.showToast = (m, t) => toasts.push([m, t]);
+      const antes = window.__snaps.length;
+      await Planilla._test.etiquetas(['111', '222', '333']);
+      const snap = window.__snaps.slice(antes).find(x => typeof x.ref === 'string' && x.ref.startsWith('impresiones/'));
+      snap.ok({ data: () => doc });
+      return { marcadas: Planilla._test.data.filter(x => x.etiqImpresa).map(x => x.shipmentId), toast: toasts[toasts.length - 1] };
+    }, s.doc);
+    assert.deepEqual(c.marcadas, ['111', '333']);
+    assert.match(c.toast[0], /Impresas en la Zebra: 2 · 1 no salió: Unable to print labels/);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('Etiquetas: si la Zebra se corta a la mitad, quedan impresas las que salieron y el resto se descarga', async () => {
+  const { page, errores, cerrar } = await abrirApp({});
+  try {
+    await preparar(page);
+    const r = await page.evaluate(async () => {
+      const ships = Array.from({ length: 25 }, (_, i) => String(700000 + i));
+      Planilla._test.guardarCon(async () => {});
+      Planilla._test.data = ships.map((sh, i) => ({ id: 'r' + i, ventaId: 'V' + i, shipmentId: sh, sku: 'S' + i, titulo: 'T', unidades: 1, deposito: 'Soler', depIds: ['d'], etiqueta: 'por_imprimir' }));
+      let writes = 0; const descargas = [];
+      window.fetch = async (u, o) => {
+        u = String(u);
+        if (u.includes('/etiquetas?')) return new Response(new URL(u).searchParams.get('ids').split(',').map(i => `^XA^FD${i}^XZ`).join('\n'));
+        if (u.endsWith('/default?type=printer')) return new Response(JSON.stringify({ uid: 'Z1', name: 'ZD230' }));
+        if (u.endsWith('/write')) { writes++; return writes === 2 ? new Response('error', { status: 500 }) : new Response(''); }
+        return new Response('{}');
+      };
+      const toasts = []; window.showToast = (m, t) => toasts.push([m, t]);
+      const origClick = HTMLAnchorElement.prototype.click, origURL = URL.createObjectURL; let blob = null;
+      URL.createObjectURL = b => { blob = b; return 'blob:x'; };
+      HTMLAnchorElement.prototype.click = function () { descargas.push(this.download); };
+      await Planilla._test.etiquetas(ships);
+      HTMLAnchorElement.prototype.click = origClick; URL.createObjectURL = origURL;
+      const txt = blob ? await blob.text() : '';
+      return { writes, descargas: descargas.length, enArchivo: (txt.match(/\^FD(\d+)/g) || []).length, impresas: Planilla._test.data.filter(x => x.etiqImpresa).length, toast: toasts[0][0] };
+    });
+    assert.equal(r.writes, 2, 'para en la tanda que falla');
+    assert.equal(r.descargas, 1);
+    assert.equal(r.enArchivo, 15, 'en el archivo van las 15 que no salieron (no las 10 ya impresas)');
+    assert.equal(r.impresas, 25, 'las impresas + las descargadas (MeLi las da por impresas al bajarlas)');
+    assert.match(r.toast, /Se imprimieron 10; la Zebra no tomó la impresión/);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('Flex: al imprimir la etiqueta se le manda el mensaje al comprador una sola vez (no a los que no son Flex)', async () => {
+  const { page, errores, cerrar } = await abrirApp({});
+  try {
+    await preparar(page);
+    const r = await page.evaluate(async () => {
+      const mensajes = [];
+      window.fetch = async (u, o) => {
+        u = String(u);
+        if (u.includes('/etiquetas?')) return new Response('^XA^XZ');
+        if (u.endsWith('/default?type=printer')) return new Response(JSON.stringify({ uid: 'Z1', name: 'ZD230' }));
+        if (u.endsWith('/write')) return new Response('');
+        if (u.endsWith('/flex/mensaje')) {
+          const v = JSON.parse(o.body).venta; mensajes.push(v);
+          if (v === '300') return new Response(JSON.stringify({ ok: false, pack_id: '300', definitivo: true, error: 'moderado: duplicado' }));
+          return new Response(JSON.stringify({ ok: true, pack_id: v }));
+        }
+        return new Response('{}');
+      };
+      const toasts = []; window.showToast = (m, t) => toasts.push([m, t]);
+      const guardados = []; Planilla._test.guardarCon(async () => { guardados.push(1); });
+      const base = { unidades: 1, deposito: 'Soler', sector: 'S1', sinUbicar: false, depIds: ['d'], checked: false, etiqueta: 'por_imprimir' };
+      const flex = { logistic_type: 'self_service', destino: null };
+      Planilla._test.data = [
+        { ...base, id: 'a', sku: 'A', titulo: 'Flex 1', shipmentId: '111', ventaId: '100', despacho: flex },
+        { ...base, id: 'b', sku: 'B', titulo: 'Flex 1 (misma venta)', shipmentId: '111', ventaId: '100', despacho: flex },
+        { ...base, id: 'c', sku: 'C', titulo: 'Colecta', shipmentId: '222', ventaId: '200', despacho: { logistic_type: 'cross_docking' } },
+        { ...base, id: 'e', sku: 'E', titulo: 'Flex moderado', shipmentId: '333', ventaId: '300', despacho: flex },
+      ];
+      renderPlanilla();
+      await Planilla._test.etiquetas(['111', '222', '333']);
+      await new Promise(res => setTimeout(res, 50));
+      const primera = mensajes.slice();
+      await Planilla._test.etiquetas(['111', '333']); // reimpresión
+      await new Promise(res => setTimeout(res, 50));
+      return { primera, total: mensajes.length, toasts: toasts.map(t => t[0]), estados: Planilla._test.data.map(r => r.msgFlex || null) };
+    });
+    assert.deepEqual(r.primera, ['100', '300'], 'una vez por venta Flex; la colecta no');
+    assert.equal(r.total, 2, 'al reimprimir no se vuelve a mandar');
+    assert.ok(r.toasts.some(t => /Se le avisó al comprador/.test(t)));
+    assert.ok(r.toasts.some(t => /No se pudo mandar el mensaje Flex: moderado/.test(t)));
+    assert.deepEqual(r.estados, ['enviado', 'enviado', null, 'rechazado']);
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
