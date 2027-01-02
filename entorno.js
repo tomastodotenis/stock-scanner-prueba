@@ -64,11 +64,12 @@ window.FIREBASE_PRUEBA = {
 
   // En prueba, ningún pedido que escriba (POST, PUT…) llega al servidor de Mercado Libre.
   // Así un stock de prueba nunca se manda a publicaciones reales.
+  // Ojo: /stock/push también escribe (cambia la cantidad publicada) aunque se pida con GET.
   if (window.ENTORNO_PRUEBA) {
     const real = window.fetch.bind(window);
     window.fetch = (url, opts) => {
       const u = String(url && url.url || url), m = String((opts && opts.method) || (url && url.method) || 'GET').toUpperCase();
-      if (u.includes('meli-proxy') && m !== 'GET') {
+      if (u.includes('meli-proxy') && (m !== 'GET' || u.includes('/stock/push'))) {
         return Promise.resolve(new Response(JSON.stringify({ error: 'Bloqueado: estás en el entorno de prueba' }), { status: 403, headers: { 'Content-Type': 'application/json' } }));
       }
       return real(url, opts);

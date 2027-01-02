@@ -85,3 +85,27 @@ test('Entorno de prueba: el aviso es una etiqueta chica que se agranda al tocarl
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
+
+test('Entorno de prueba: el stock no sale hacia Mercado Libre aunque se mande con GET; las consultas sí pasan', async () => {
+  const { page, errores, cerrar } = await abrirApp({});
+  try {
+    const salieron = [];
+    await page.route('https://meli-proxy.tomastodotenis.workers.dev/**', r => {
+      salieron.push(new URL(r.request().url()).pathname);
+      return r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"ok":true}' });
+    });
+    await page.evaluate(() => localStorage.setItem('ss_entorno', 'prueba'));
+    await page.addScriptTag({ content: base().replace('window.FIREBASE_PRUEBA = null;', 'window.FIREBASE_PRUEBA = { projectId: "x" };') });
+    const r = await page.evaluate(async () => {
+      depositos = { dep_a: { nombre: 'Soler' } }; stockDB = { dep_a: { A: 7 } };
+      meliConfig = { syncActiva: true, depositos: null };
+      await pushStockToMeliAhora('A', { sku: 'SKU-A', name: 'Zapatilla A', talle: '42' }); // el aviso de cada movimiento
+      const directo = await fetch(MELI_WORKER_URL + '/stock/push?sku=SKU-A&qty=7');
+      const consulta = await fetch(MELI_WORKER_URL + '/stock/consultar?sku=SKU-A');
+      return { directo: directo.status, consulta: consulta.status };
+    });
+    assert.deepEqual(r, { directo: 403, consulta: 200 });
+    assert.deepEqual(salieron, ['/stock/consultar'], 'ningún /stock/push sale del navegador');
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
