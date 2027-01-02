@@ -85,24 +85,59 @@ test('Traslado: un producto que no está en el sector de origen no se agrega ni 
   } finally { await cerrar(); }
 });
 
-// ── Errores conocidos: quedan pendientes ({ todo }) hasta que se corrijan. Al corregirlos, sacar el { todo }. ──
-
-test('Traslado: escanear más pares de los que hay no puede crear stock', { todo: 'error conocido: hay 2, se escanean 3 y el destino suma 3' }, async () => {
-  const totales = {};
+test('Traslado: escanear más pares de los que hay no crea stock (entre depósitos e interno)', async () => {
   for (const [tipo, destinoDep, destinoSec] of [['externo', 'dep_b', 'l2'], ['interno', 'dep_a', 's2']]) {
-    const { page, cerrar } = await abrirTraslados();
+    const { page, errores, cerrar } = await abrirTraslados();
     try {
-      const r = await page.evaluate(o => __trasladar(o), { tipo, codigos: ['C', 'C', 'C'], destinoDep, destinoSec });
-      totales[tipo] = suma(r.base.a) + suma(r.base.b);
+      const r = await page.evaluate(o => __trasladar(o), { tipo, codigos: ['C', 'C', 'C'], destinoDep, destinoSec }); // hay 2
+      assert.equal(suma(r.base.a) + suma(r.base.b), 10, tipo + ': el total era 10 y sigue en 10');
+      assert.deepEqual(r.movs.map(m => [m.canonicalKey, m.qty]), [['C', 2]], 'el tercer escaneo no se agrega');
+      assert.deepEqual(r.escrituras.map(e => e.stock), tipo === 'externo' ? [{ C: { inc: -2 } }, { C: { inc: 2 } }] : [undefined]);
+      assert.deepEqual(errores, []);
     } finally { await cerrar(); }
   }
-  assert.deepEqual(totales, { externo: 10, interno: 10 }, 'el total entre los dos depósitos era 10 y tiene que seguir en 10');
 });
 
-test('Traslado parcial entre depósitos: lo que queda en el origen conserva su sector', { todo: 'error conocido: lo que queda en el origen pierde el sector' }, async () => {
-  const { page, cerrar } = await abrirTraslados();
+test('Traslado parcial entre depósitos: lo que queda en el origen conserva su sector', async () => {
+  const { page, errores, cerrar } = await abrirTraslados();
   try {
     const r = await page.evaluate(() => __trasladar({ tipo: 'externo', codigos: ['A', 'A'], destinoDep: 'dep_b', destinoSec: 'l2' }));
-    assert.equal(r.sectores.a.A, 's1', 'quedan 3 unidades de A en el Rack 1');
+    assert.deepEqual(r.sectores, { a: { A: 's1', B: 's1', C: 's1' }, b: { A: 'l2' } }, 'quedan 3 unidades de A en el Rack 1');
+    assert.deepEqual(r.escrituras, [{ dep: 'dep_a', stock: { A: { inc: -2 } } }, { dep: 'dep_b', stock: { A: { inc: 2 } }, sectorMap: { A: 'l2' } }]);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('Traslado: si el stock bajó después de escanear, avisa y no mueve nada', async () => {
+  const { page, errores, cerrar } = await abrirTraslados();
+  try {
+    const r = await page.evaluate(async () => {
+      const original = window.setDestino; // justo antes de confirmar entra una venta: C 2→1
+      window.setDestino = id => { original(id); __docs['stock/dep_a'].stock.C = 1; aplicarStockServidor('dep_a', JSON.parse(JSON.stringify(__docs['stock/dep_a']))); };
+      const f = await __trasladar({ tipo: 'externo', codigos: ['B', 'C', 'C'], destinoDep: 'dep_b', destinoSec: 'l2' });
+      return { ...f, lista: traslado.productos.length };
+    });
+    assert.deepEqual(r.app, { a: { A: 5, B: 1, C: 1 }, b: { A: 2 } });
+    assert.deepEqual(r.escrituras, []); assert.deepEqual(r.movs, []);
+    assert.equal(r.lista, 2, 'la lista queda para corregirla');
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('Traslado: si el stock baja mientras se confirma, entra en el destino solo lo que salió del origen', async () => {
+  const { page, errores, cerrar } = await abrirTraslados();
+  try {
+    const r = await page.evaluate(async () => {
+      const registrar = _fb.addDoc; let vendido = false;
+      _fb.addDoc = async (...x) => { // mientras se registra B entra una venta: C 2→1
+        if (!vendido) { vendido = true; __docs['stock/dep_a'].stock.C = 1; aplicarStockServidor('dep_a', JSON.parse(JSON.stringify(__docs['stock/dep_a']))); }
+        return registrar(...x);
+      };
+      return __trasladar({ tipo: 'externo', codigos: ['B', 'C', 'C'], destinoDep: 'dep_b', destinoSec: 'l2' });
+    });
+    assert.deepEqual(r.app, { a: { A: 5 }, b: { A: 2, B: 1, C: 1 } });
+    assert.deepEqual(r.base, { a: { A: 5, B: 0, C: 0 }, b: { A: 2, B: 1, C: 1 } });
+    assert.deepEqual(r.movs.map(m => [m.canonicalKey, m.qty]), [['B', 1], ['C', 1]], 'el historial dice lo que se movió de verdad');
+    assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
