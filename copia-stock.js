@@ -31,6 +31,14 @@
       const s = await getDoc(doc(db, p[0], p[1]));
       if (s.exists()) out.docs[p.join('/')] = s.data();
     }
+    // Los productos del catálogo que tienen stock (nombre, SKU, código, talle), para que en Prueba
+    // no aparezcan como "fuera del catálogo" si el catálogo de Prueba está atrasado.
+    out.catalogo = {};
+    const cat = (typeof catalog !== 'undefined' && catalog) || {}; // eslint-disable-line no-undef
+    depIds.forEach(id => Object.keys(((out.docs['stock/' + id] || {}).stock) || {}).forEach(k => {
+      const e = cat[k];
+      if (e && e.canonical) out.catalogo[k] = { name: e.name || '', sku: e.sku || '', barcode: e.barcode || '', talle: e.talle || '', canonical: e.canonical };
+    }));
     return out;
   }
 
@@ -64,7 +72,7 @@
     let out;
     try { out = JSON.parse(await file.text()); } catch (e) { toast('El archivo no es válido', 'err'); return; }
     if (!out || out.tipo !== 'tomidoo-stock' || !out.docs || !out.docs['config/depositos']) { toast('El archivo no es una exportación de stock de Tomidoo', 'err'); return; }
-    if (!confirm(`¿Reemplazar el stock de PRUEBA por el del archivo?\n\n${resumen(out)}\n\nExportado el ${new Date(out.fecha).toLocaleString('es-AR')}.\nSe reemplazan el stock, los sectores, los mapas, los depósitos y las alertas de Prueba. La app real no se toca.`)) return;
+    if (!confirm(`¿Reemplazar el stock de PRUEBA por el del archivo?\n\n${resumen(out)}\n\nExportado el ${new Date(out.fecha).toLocaleString('es-AR')}.\nSe reemplazan el stock, los sectores, los mapas, los depósitos y las alertas de Prueba, y se suman al catálogo de Prueba los productos que le falten. La app real no se toca.`)) return;
     try {
       if (!esPrueba()) throw new Error('no es la base de Prueba');
       const { db, doc, setDoc } = fb();
@@ -73,6 +81,14 @@
         if (!['config', 'stock'].includes(col) || !id) continue;
         await setDoc(doc(db, col, id), datos);
       }
+      // Suma al catálogo de Prueba los productos con stock que le falten (no borra ni cambia los que ya tiene).
+      const items = {};
+      Object.values(out.catalogo || {}).forEach(e => {
+        if (!e || !e.canonical) return;
+        const clave = String(e.canonical).replace(/[.\/\[\]*`~]/g, '_').slice(0, 120);
+        items[clave] = { name: e.name || '', sku: e.sku || '', barcode: e.barcode || '', talle: e.talle || '', canonical: e.canonical };
+      });
+      if (Object.keys(items).length) await setDoc(doc(db, 'config', 'catalogo_nuevos'), { items, upd: new Date().toISOString() }, { merge: true });
       toast('📥 Stock cargado en Prueba. Recargando…', 'ok');
       setTimeout(() => location.reload(), 1200);
     } catch (e) { console.error(e); toast('No se pudo cargar: ' + e.message, 'err'); }
@@ -96,6 +112,6 @@
     if (f) f.addEventListener('change', e => { const x = e.target.files && e.target.files[0]; e.target.value = ''; importar(x); });
   }
 
-  window.CopiaStock = { pintar, exportar, importar, _test: { esPrueba, resumen, rutas } };
+  window.CopiaStock = { pintar, exportar, importar, _test: { esPrueba, resumen, rutas, leerTodo } };
   document.addEventListener('DOMContentLoaded', pintar);
 })();

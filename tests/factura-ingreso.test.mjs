@@ -112,7 +112,7 @@ test('Ingresos: adjuntar la factura, completar el ingreso con lo leído y guarda
   } finally { await cerrar(); }
 });
 
-test('Ingresos: en la app real (no Prueba) todavía no aparece lo de adjuntar la factura', async () => {
+test('Ingresos: en la app real (no Prueba) también está lo de adjuntar la factura', async () => {
   const { page, errores, cerrar } = await abrirApp({});
   try {
     await page.addScriptTag({ path: resolve(raiz, 'factura-ingreso.js') });
@@ -126,7 +126,7 @@ test('Ingresos: en la app real (no Prueba) todavía no aparece lo de adjuntar la
       Ingresos._factura.nuevo();
       return document.getElementById('ingContent').textContent;
     });
-    assert.doesNotMatch(r, /Adjuntar factura/);
+    assert.match(r, /Adjuntar factura/);
     assert.match(r, /Nuevo ingreso/);
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
@@ -202,6 +202,99 @@ test('Factura: productos que todavía no están en el catálogo se arman como in
       ['Botin Rh02 Frutilla', '23B0002', '30x1 31x2'],
       ['Compact Rhino Negro', '26F0902', '(sin talle)x8'],
     ] });
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('Factura: SKU cargado con un dígito mal en el catálogo, y colores con el mismo nombre', async () => {
+  const { page, errores, cerrar } = await abrirApp({});
+  try {
+    await page.addScriptTag({ path: resolve(raiz, 'factura-ingreso.js') });
+    const r = await page.evaluate(() => {
+      const cat = {};
+      const add = (sku, name, talle, bc) => { const e = { name, sku, talle, canonical: bc, barcode: bc }; cat[sku] = e; cat[bc] = e; };
+      add('HKA116677DMVB7', 'Zapatilla Hoka Mujer Speedgoat 7 GTX Malva Negro', '7', 'b1');           // al SKU le falta un 7
+      add('HKA1171928BHK8', 'Zapatilla Hoka Hombre Speedgoat 7', '8', 'b2');                            // mismo nombre, otro color
+      add('HKA1171928VRL8', 'Zapatilla Hoka Hombre Speedgoat 7', '8', 'b3');
+      add('SAL10491M', 'Medias X3 Hombre Salomon Chill Tripack M Black', 'M', 'b4');                    // no tiene que "pegarse" al 049107
+      const x = FacturaIngreso.analizar([
+        '24/1-051105  W SPEEDGOAT 7 GTX-1176677-DMVB -07  ***  6.00  138.15  197692.65  1186155.90',
+        '24/1-049107  M SPEEDGOAT 7-1171928-BCKT-08  ***  1.00  114.17  163377.27  163377.27',
+        '24/1-050007  M SPEEDGOAT 7-1171928-BHK-08  ***  2.00  114.17  163377.27  326754.54',
+        '24/1-050107  M SPEEDGOAT 7-1171928-VRL-08  ***  4.00  114.17  163377.27  653509.08'], cat, []);
+      return { items: x.items.map(it => [it.nombre, it.talles.map(t => t.talle + 'x' + t.esperado + (t.revisar ? ' (' + t.revisar + ')' : '')).join(' ')]), nuevos: x.nuevos.map(n => n.nombre) };
+    });
+    assert.deepEqual(r.items, [
+      ['Zapatilla Hoka Mujer Speedgoat 7 GTX Malva Negro', '7x6 (en el catálogo el SKU es HKA116677DMVB7)'],
+      ['Zapatilla Hoka Hombre Speedgoat 7 (HKA1171928BHK)', '8x2'],
+      ['Zapatilla Hoka Hombre Speedgoat 7 (HKA1171928VRL)', '8x4'],
+    ]);
+    assert.deepEqual(r.nuevos, ['Hombre Speedgoat 7 BCKT'], 'el BCKT no está: producto nuevo, no las medias Salomon');
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('Ingresos: proveedor deducido por la marca y cambiar la factura reemplaza lo que puso la lectura anterior', async () => {
+  const { page, errores, cerrar } = await abrirApp({});
+  try {
+    await page.addScriptTag({ path: resolve(raiz, 'factura-ingreso.js') });
+    await page.addScriptTag({ path: resolve(raiz, 'ingresos.js') });
+    const r = await page.evaluate(async () => {
+      const snaps = [];
+      const fb = { db: {}, doc: (db, ...p) => p.join('/'), setDoc: async () => {}, getDoc: async () => ({ exists: () => false, data: () => ({}) }), deleteDoc: async () => {},
+        collection: (db, c) => c, query: (c) => c, where: () => 0, orderBy: () => 0, limit: () => 0,
+        onSnapshot: (q, cb) => { if (q === 'ingresos') snaps.push(cb); return () => {}; }, serverTimestamp: () => 0, arrayUnion: (...v) => v };
+      const cat = { VLA1: { name: 'Bocha Vlack', sku: 'VLA46H6400FUCSIA', talle: '', canonical: 'v1', barcode: 'v1' }, VLA46H6400FUCSIA: { name: 'Bocha Vlack', sku: 'VLA46H6400FUCSIA', talle: '', canonical: 'v1', barcode: 'v1' },
+        HKA1: { name: 'Zapa Hoka', sku: 'HKA1162012RRCK6', talle: '6', canonical: 'h1', barcode: 'h1' }, HKA1162012RRCK6: { name: 'Zapa Hoka', sku: 'HKA1162012RRCK6', talle: '6', canonical: 'h1', barcode: 'h1' } };
+      window.FORZAR_PRUEBA = true;
+      document.body.insertAdjacentHTML('beforeend', '<div id="ingContent"></div>');
+      Ingresos.iniciar({ fb: () => fb, esc: s => String(s == null ? '' : s), toast: () => {}, nombre: () => 'Tomi', isAdmin: () => true,
+        depositos: () => ({ d1: { nombre: 'Soler' } }), catalog: () => cat, stockEn: () => 0, user: () => ({ uid: 'U' }), worker: () => '', puede: () => true });
+      Ingresos._test.set({ lista: [{ id: 'x', proveedor: 'Vlack Hockey', items: [{ talles: [{ sku: 'VLA26F0902NEG', esperado: 3 }] }] }] });
+      const F = Ingresos._factura, leerReal = FacturaIngreso.leer;
+      F.nuevo();
+      FacturaIngreso.leer = async (f, c) => FacturaIngreso.analizar(['A00015-00028686', 'SPORTS & ADVENTURE S.A.', '24/1-046803  W BONDI 9-1162012-RRCK-06  ***  3.00  118.40  169430.40  508291.20'], c, []);
+      await F.elegirArchivo(new File([new Uint8Array([1])], 'a.pdf', { type: 'application/pdf' })); F.aplicarLectura();
+      const a1 = { f: F.actual.factura, p: F.actual.proveedor };
+      FacturaIngreso.leer = async (f, c) => FacturaIngreso.analizar(['Cod.001 Nº00005-00008212', '24 / 02 / 2026', '3.00  BOCHA LISA  FUCSIA  46H6400  2250.  6750.00'], c, []);
+      await F.elegirArchivo(new File([new Uint8Array([1])], 'b.pdf', { type: 'application/pdf' }));
+      const resumen = document.getElementById('ingContent').textContent.replace(/\s+/g, ' ');
+      F.aplicarLectura();
+      FacturaIngreso.leer = leerReal;
+      return { a1, a2: { f: F.actual.factura, p: F.actual.proveedor, fecha: F.actual.fecha }, deducido: /por la marca de los productos/.test(resumen), hay: true };
+    });
+    assert.ok(r.hay, 'se simuló la lista de ingresos');
+    assert.deepEqual(r.a1, { f: '00015-00028686', p: 'SPORTS & ADVENTURE S.A.' });
+    assert.deepEqual(r.a2, { f: '00005-00008212', p: 'Vlack Hockey', fecha: '2026-02-24' });
+    assert.ok(r.deducido);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('Ingresos: la factura también se puede arrastrar y soltar en el recuadro', async () => {
+  const { page, errores, cerrar } = await abrirApp({});
+  try {
+    await page.addScriptTag({ path: resolve(raiz, 'factura-ingreso.js') });
+    await page.addScriptTag({ path: resolve(raiz, 'ingresos.js') });
+    const r = await page.evaluate(async () => {
+      const fb = { db: {}, doc: () => '', setDoc: async () => {}, getDoc: async () => ({ exists: () => false, data: () => ({}) }), collection: (d, c) => c, query: c => c, where: () => 0, orderBy: () => 0, limit: () => 0, onSnapshot: () => () => {}, serverTimestamp: () => 0 };
+      window.FORZAR_PRUEBA = true;
+      document.body.insertAdjacentHTML('beforeend', '<div id="ingContent"></div>');
+      Ingresos.iniciar({ fb: () => fb, esc: s => String(s == null ? '' : s), toast: () => {}, nombre: () => 'Tomi', isAdmin: () => true,
+        depositos: () => ({}), catalog: () => ({}), stockEn: () => 0, user: () => ({ uid: 'U' }), worker: () => '', puede: () => true });
+      const leerReal = FacturaIngreso.leer;
+      FacturaIngreso.leer = async () => FacturaIngreso.analizar(['Cod.001 Nº00005-00008212'], {}, []);
+      Ingresos._factura.nuevo();
+      const z = document.querySelector('[data-isoltar]');
+      const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array([1])], 'soltada.pdf', { type: 'application/pdf' }));
+      z.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      await new Promise(res => setTimeout(res, 100));
+      FacturaIngreso.leer = leerReal;
+      return { txt: document.getElementById('ingContent').textContent.replace(/\s+/g, ' '), boton: !!document.querySelector('[data-iarch]') };
+    });
+    assert.ok(r.boton, 'sigue el botón de siempre');
+    assert.match(r.txt, /soltada\.pdf/);
+    assert.match(r.txt, /Factura 00005-00008212/);
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
