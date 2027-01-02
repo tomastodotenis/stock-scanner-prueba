@@ -36,6 +36,16 @@ export const prepararStock = () => {
         }
       }
     },
+    // Como la transacción real: lo que se escribe queda en espera y se aplica todo junto al final, o nada si algo falla
+    runTransaction: async (db, fn) => {
+      const enEspera = [];
+      const res = await fn({ get: window._fb.getDoc, set: (ref, datos, opt) => { enEspera.push([ref, datos, opt]); } });
+      for (const [ref, datos, opt] of enEspera) {
+        if (ref.startsWith('movimientos/')) window.__movs.push(copia(datos));
+        await window._fb.setDoc(ref, datos, opt);
+      }
+      return res;
+    },
   };
   window.confirm = () => true;
   const ficha = k => ({ name: 'Zapatilla ' + k, sku: 'SKU-' + k, barcode: k, talle: '42', canonical: k });

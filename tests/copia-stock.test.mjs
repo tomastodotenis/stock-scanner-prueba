@@ -8,6 +8,7 @@ const preparar = (page, { prueba, projectId, datos }) => page.evaluate(({ prueba
   const escritos = [];
   window.__escritos = escritos;
   window._fb = {
+    auth: {}, onAuthStateChanged: () => () => {}, // la app los usa apenas ve la base (revisa cada 100 ms): sin esto, fallaba al azar
     db: { app: { options: { projectId } } },
     doc: (db, c, i) => c + '/' + i,
     getDoc: async r => ({ exists: () => r in datos, data: () => datos[r] }),
