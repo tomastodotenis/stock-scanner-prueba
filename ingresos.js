@@ -268,8 +268,8 @@
       : `<div style="flex:1;min-width:150px;font-size:.74rem;font-weight:700;">${lbl}<div style="font-size:.95rem;font-weight:600;">${esc(k === 'fecha' ? fechaAR(a[k]) : a[k]) || '—'}</div></div>`;
     const cab = `<div style="display:flex;gap:10px;flex-wrap:wrap;">${campo('fecha', 'Fecha', 'type="date"')}${campo('factura', 'N° de factura')}${campo('proveedor', 'Proveedor', 'list="ingDlProv" autocomplete="off"')}${campo('transporte', 'Transporte', 'list="ingDlTrans" autocomplete="off"')}</div>
       <datalist id="ingDlProv">${opciones(listas.proveedores)}</datalist><datalist id="ingDlTrans">${opciones(listas.transportes)}</datalist>`;
-    // Adjuntar/leer la factura: por ahora solo en el entorno de PRUEBA (window.FORZAR_PRUEBA lo pone entorno.js de esa copia)
-    const FI = window.FORZAR_PRUEBA ? window.FacturaIngreso : null;
+    // Adjuntar/leer la factura (en la app real y en Prueba)
+    const FI = window.FacturaIngreso || null;
     let fac = '';
     if (FI && ed) {
       const yaTiene = a.archivo ? `<button class="btn btn-ghost btn-sm" data-ia="verFactura">📎 Ver factura (${esc(a.archivo.nombre || 'archivo')})</button>` : '';
