@@ -13,7 +13,9 @@ test('Stock: muestra la foto de MeLi de cada producto (se pide por SKU, de a tan
       localStorage.removeItem('ss_fotos_sku4');
       const pedidos = [];
       window.fetch = async (u) => {
-        u = String(u); pedidos.push(u);
+        u = String(u);
+        // Solo se cuentan los pedidos de fotos: la app pide otras cosas por su cuenta (las promociones, a los 2 s de abrir)
+        if (u.includes('/fotos/sku?')) pedidos.push(u);
         if (u.includes('/fotos/sku?')) return new Response(JSON.stringify({ fotos: {
           Z1: { foto: 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==', grande: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' },
           Z2: { foto: '', grande: '', sinPublicacion: true },
@@ -29,7 +31,8 @@ test('Stock: muestra la foto de MeLi de cada producto (se pide por SKU, de a tan
       for (let e = document.getElementById('stockList'); e && e !== document.body; e = e.parentElement) if (getComputedStyle(e).display === 'none') e.style.display = 'block';
       renderStock();
       const antes = document.querySelectorAll('#stockList .sf-pend').length;
-      await new Promise(res => setTimeout(res, 900));
+      // se espera a que no quede ninguna foto pendiente (con un tope), en vez de un tiempo fijo
+      for (let i = 0; i < 100 && document.querySelector('#stockList .sf-pend'); i++) await new Promise(res => setTimeout(res, 50));
       const img = document.querySelector('#stockList img.sf');
       const vacias = document.querySelectorAll('#stockList .sf-vacia:not(.sf-pend)').length;
       // la segunda vez no se vuelve a pedir: sale del aparato

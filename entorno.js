@@ -80,5 +80,42 @@ window.FIREBASE_PRUEBA = {
       }
       return real(url, opts);
     };
+
+    // Las páginas del meli-proxy que se abren en otra pestaña no pasan por fetch: se bloquean acá, todas.
+    const esMeli = u => { try { return new URL(String(u), location.href).hostname.includes('meli-proxy'); } catch (e) { return false; } };
+    const avisar = () => { try { window.showToast('🧪 Bloqueado en Prueba', 'err'); } catch (e) {} };
+
+    // 1) Los botones que abren una pestaña vacía y recién después le ponen la dirección: avisan sin abrir nada.
+    const taparBotones = () => ['meliAuthStart', 'meliAbrirConSesion'].forEach(f => { if (window[f]) window[f] = async () => avisar(); });
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', taparBotones); else taparBotones();
+
+    // 2) window.open. Una pestaña vacía se abre igual (se usa para imprimir, facturas, publicaciones…), pero si después
+    //    se la quiere llevar al meli-proxy se cierra sin cargar nada.
+    const vigilada = w => {
+      const ir = (u, seguir) => { if (!esMeli(u)) { seguir(); return; } w.close(); avisar(); };
+      const leer = (o, k) => (typeof o[k] === 'function' ? o[k].bind(o) : o[k]);
+      const loc = new Proxy({}, {
+        get: (_, k) => (k === 'assign' || k === 'replace' ? u => ir(u, () => w.location[k](u)) : leer(w.location, k)),
+        set: (_, k, v) => { if (k === 'href') ir(v, () => { w.location.href = v; }); else w.location[k] = v; return true; },
+      });
+      return new Proxy({}, {
+        get: (_, k) => (k === 'location' ? loc : leer(w, k)),
+        set: (_, k, v) => { if (k === 'location') ir(v, () => { w.location = v; }); else w[k] = v; return true; },
+      });
+    };
+    const abrir = window.open.bind(window);
+    window.open = (url, ...resto) => {
+      if (url && esMeli(url)) { avisar(); return { closed: true, close() {}, focus() {}, location: {} }; }
+      const w = abrir(url, ...resto);
+      return w && (!url || url === 'about:blank') ? vigilada(w) : w;
+    };
+
+    // 3) Links, con clic común o con la rueda del mouse.
+    const frenarLink = e => {
+      const a = e.target && e.target.closest && e.target.closest('a[href]');
+      if (a && esMeli(a.href)) { e.preventDefault(); e.stopImmediatePropagation(); avisar(); }
+    };
+    document.addEventListener('click', frenarLink, true);
+    document.addEventListener('auxclick', frenarLink, true);
   }
 })();
