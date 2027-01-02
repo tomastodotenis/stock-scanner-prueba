@@ -86,26 +86,38 @@ test('Entorno de prueba: el aviso es una etiqueta chica que se agranda al tocarl
   } finally { await cerrar(); }
 });
 
-test('Entorno de prueba: el stock no sale hacia Mercado Libre aunque se mande con GET; las consultas sí pasan', async () => {
+test('Entorno de prueba: a Mercado Libre solo salen las consultas permitidas; todo lo demás se bloquea', async () => {
+  const PERMITIDAS = ['/status', '/stock/consultar', '/fotos/sku', '/items/fotos', '/etiquetas', '/envios/despacho',
+    '/ordenes/pendientes-imprimir', '/preguntas/app', '/preguntas/app/anteriores', '/completo/exportar'];
+  const GET_BLOQUEADOS = ['/stock/push', '/completo/reset', '/preguntas/app/eliminar', '/status/otra', '/status/../stock/push', '/ruta-nueva', '/'];
+  const POST_BLOQUEADOS = [...PERMITIDAS, '/stock/push', '/disconnect', '/push/mensaje', '/push/ingreso', '/preguntas/app/responder', '/preguntas/app/eliminar'];
   const { page, errores, cerrar } = await abrirApp({});
   try {
     const salieron = [];
     await page.route('https://meli-proxy.tomastodotenis.workers.dev/**', r => {
-      salieron.push(new URL(r.request().url()).pathname);
+      salieron.push(r.request().method() + ' ' + new URL(r.request().url()).pathname);
       return r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"ok":true}' });
     });
     await page.evaluate(() => localStorage.setItem('ss_entorno', 'prueba'));
     await page.addScriptTag({ content: base().replace('window.FIREBASE_PRUEBA = null;', 'window.FIREBASE_PRUEBA = { projectId: "x" };') });
-    const r = await page.evaluate(async () => {
+    const r = await page.evaluate(async ({ permitidas, gets, posts }) => {
+      const pedir = async (rutas, method) => {
+        const out = {};
+        for (const x of rutas) out[x] = (await fetch(MELI_WORKER_URL + x + '?sku=A&qty=7', { method })).status;
+        return out;
+      };
+      const out = { permitidas: await pedir(permitidas, 'GET'), gets: await pedir(gets, 'GET'), posts: await pedir(posts, 'POST') };
+      // El aviso de stock que manda la app con cada movimiento
       depositos = { dep_a: { nombre: 'Soler' } }; stockDB = { dep_a: { A: 7 } };
       meliConfig = { syncActiva: true, depositos: null };
-      await pushStockToMeliAhora('A', { sku: 'SKU-A', name: 'Zapatilla A', talle: '42' }); // el aviso de cada movimiento
-      const directo = await fetch(MELI_WORKER_URL + '/stock/push?sku=SKU-A&qty=7');
-      const consulta = await fetch(MELI_WORKER_URL + '/stock/consultar?sku=SKU-A');
-      return { directo: directo.status, consulta: consulta.status };
-    });
-    assert.deepEqual(r, { directo: 403, consulta: 200 });
-    assert.deepEqual(salieron, ['/stock/consultar'], 'ningún /stock/push sale del navegador');
+      await pushStockToMeliAhora('A', { sku: 'SKU-A', name: 'Zapatilla A', talle: '42' });
+      return out;
+    }, { permitidas: PERMITIDAS, gets: GET_BLOQUEADOS, posts: POST_BLOQUEADOS });
+    const todas = (rutas, estado) => Object.fromEntries(rutas.map(x => [x, estado]));
+    assert.deepEqual(r.permitidas, todas(PERMITIDAS, 200), 'las consultas pasan');
+    assert.deepEqual(r.gets, todas(GET_BLOQUEADOS, 403), 'cualquier otro GET se bloquea');
+    assert.deepEqual(r.posts, todas(POST_BLOQUEADOS, 403), 'cualquier POST se bloquea, también a una ruta permitida');
+    assert.deepEqual(salieron, PERMITIDAS.map(x => 'GET ' + x), 'del navegador no sale nada más');
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
