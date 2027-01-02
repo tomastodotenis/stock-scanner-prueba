@@ -1665,7 +1665,7 @@ window.toggleTema=function(){
   aplicarTema(t);
 };
 aplicarTema(document.documentElement.getAttribute('data-theme')||'oscuro');
-const APP_BUILD = '2027010205';
+const APP_BUILD = '2027010206';
 // Actualización automática, sin carteles: si hay una versión nueva publicada, la app se recarga sola
 //  · al abrirse o recargarse (antes de que se empiece a usar), y
 //  · al volver a la app después de un rato sin usarla (2 min o más), si no hay nada a medio cargar en una ventana abierta.
@@ -1769,7 +1769,9 @@ function normStock(m){const o={};for(const k in (m||{})){const v=m[k];if(typeof 
 // Productos que tuvieron stock en el depósito y hoy están en 0 (la base los guarda con 0): se muestran en Stock marcados "Sin stock"
 let stockCeroDB={};
 function stockCeroDe(depId,m){const o=new Set();for(const k in (m||{})){const v=m[k];if(typeof v==='number'&&v<=0)o.add(k);}stockCeroDB[depId]=o;}
+const _stockVistas={}; // cuántas veces llegó el stock de cada depósito desde el servidor
 function aplicarStockServidor(depId,data){
+  _stockVistas[depId]=(_stockVistas[depId]||0)+1;
   stockCeroDe(depId,data.stock);
   const srv=normStock(data.stock), srvSec=Object.assign({},data.sectorMap||{});
   const out=Object.assign({},srv), outSec=Object.assign({},srvSec);
@@ -4990,6 +4992,7 @@ document.getElementById('tDestinoScanInput')?.addEventListener('keydown',e=>{if(
 window.tManScan=function(){const v=document.getElementById('tManInput').value.trim();if(v){processTScan(v);document.getElementById('tManInput').value='';}};
 document.getElementById('tManInput').addEventListener('keydown',e=>{if(e.key==='Enter')tManScan();});
 async function processTScan(code){
+  if(trasladoGuardando){showToast('Esperá: se está guardando el traslado','err');return;}
   code=normCodigoEscaneado(code);
   // Check sector code for destino (compatibilidad: si escanean el cartel de destino acá también funciona)
   if(traslado.origenSec){
@@ -5062,68 +5065,110 @@ window.setDestino=function(id){
   const btn=document.getElementById('btnConfT');btn.style.opacity='1';btn.style.pointerEvents='';
   showToast(`Destino: ${depN} / ${secN}`,'ok');
 };
+// Guarda un traslado TODO JUNTO (la resta, la suma, los sectores y los movimientos): o se guarda entero o no se guarda nada.
+// ids: los identificadores de este traslado (el último es el de ahora; los demás, de intentos que fallaron). Si alguno ya está
+// en la base (se guardó pero se perdió la respuesta), no se vuelve a aplicar.
+// Devuelve { movidos:[{p,qty}], yaEstaba: el id que ya estaba, o '' }. Si falla, tira error y en la app no cambia nada.
+async function fbGuardarTraslado(ids,t,armarMov){
+  const{db,doc,runTransaction,increment,deleteField,serverTimestamp}=fb();
+  const deps=[...new Set([t.origenDep,t.destinoDep])],esExterno=deps.length>1;
+  for(const d of deps)await fbSaveStock(d); // lo que hubiera quedado pendiente de antes va primero
+  const refMov=(id,i)=>doc(db,'movimientos',`${id}_${i}`),id=ids[ids.length-1];
+  let movidos=[],quedo={},vistas={};
+  const yaEstaba=await runTransaction(db,async tx=>{
+    for(const x of ids)if((await tx.get(refMov(x,0))).exists())return x;
+    movidos=[];quedo={};vistas={};
+    for(const d of deps){
+      vistas[d]=_stockVistas[d];
+      const s=await tx.get(doc(db,'stock',d)),x=s.exists()?s.data():{};
+      quedo[d]={stock:{...(x.stock||{})},sectorMap:{...(x.sectorMap||{})}};
+    }
+    const o=quedo[t.origenDep],de=quedo[t.destinoDep],inc={},sec={};
+    deps.forEach(d=>{inc[d]={};sec[d]={};});
+    for(const p of t.productos){
+      const qty=Math.min(p.qty,Math.max(0,o.stock[p.key]||0)); // lo que sale de un lado es exactamente lo que entra en el otro
+      if(!qty)continue;
+      movidos.push({p,qty});
+      if(esExterno){
+        o.stock[p.key]-=qty;inc[t.origenDep][p.key]=increment(-qty);
+        de.stock[p.key]=(de.stock[p.key]||0)+qty;inc[t.destinoDep][p.key]=increment(qty);
+        // Lo que queda en el origen conserva su sector; si no queda ninguno, se le saca
+        if(!o.stock[p.key]&&o.sectorMap[p.key]!==undefined){delete o.sectorMap[p.key];sec[t.origenDep][p.key]=deleteField();}
+      }
+      if(de.sectorMap[p.key]!==t.destinoSec){de.sectorMap[p.key]=t.destinoSec;sec[t.destinoDep][p.key]=t.destinoSec;}
+    }
+    if(!movidos.length)return '';
+    for(const d of deps){
+      const payload={upd:new Date().toISOString()};
+      if(Object.keys(inc[d]).length)payload.stock=inc[d];
+      if(Object.keys(sec[d]).length)payload.sectorMap=sec[d];
+      if(payload.stock||payload.sectorMap)tx.set(doc(db,'stock',d),payload,{merge:true});
+    }
+    movidos.forEach((m,i)=>tx.set(refMov(id,i),{...armarMov(m.p,m.qty),createdAt:serverTimestamp()}));
+    return '';
+  });
+  // Se muestra lo que quedó, salvo que el servidor ya haya mandado algo más nuevo mientras se guardaba
+  if(!yaEstaba&&movidos.length)deps.forEach(d=>{if(_stockVistas[d]===vistas[d])aplicarStockServidor(d,quedo[d]);});
+  movidos.forEach(m=>fbSaveUltimoMov(m.p.key,m.p.entry.name));
+  return{movidos,yaEstaba};
+}
+let trasladoGuardando=false;
 window.confirmarTraslado=async function(){
+  if(trasladoGuardando)return; // ya se está guardando: un segundo toque no lo repite
   if(!traslado.responsable){showToast('Escaneá el código del responsable','err');return;}
   if(!traslado.origenDep||!traslado.origenSec||!traslado.destinoDep||!traslado.destinoSec||!traslado.productos.length){showToast('Completá todos los pasos','err');return;}
-  // El stock pudo bajar (una venta, otro aparato) desde que se escaneó: se avisa antes de mover nada
-  const falta=traslado.productos.find(p=>p.qty>getStockInDep(traslado.origenDep,p.key));
-  if(falta){showToast(`Ya no alcanza el stock de ${falta.entry.name}${falta.entry.talle?' ('+falta.entry.talle+')':''}: hay ${getStockInDep(traslado.origenDep,falta.key)} y en la lista van ${falta.qty}. Sacalo de la lista y volvé a escanearlo.`,'err');return;}
-  const secOrigen=sectoresDB[traslado.origenDep]?.[traslado.origenSec];
-  const secDestino=sectoresDB[traslado.destinoDep]?.[traslado.destinoSec];
-  const depOrigen=depositos[traslado.origenDep];
-  const depDestino=depositos[traslado.destinoDep];
-  const on=`${depOrigen?.nombre||''} / ${secOrigen?.nombre||''}`;
-  const dn=`${depDestino?.nombre||''} / ${secDestino?.nombre||''}`;
-  const esExterno=traslado.origenDep!==traslado.destinoDep;
-  if(!confirm(`¿${esExterno?'Traslado entre depósitos':'Traslado interno'}: ${traslado.productos.length} producto(s)
+  if(!currentUser)return;
+  if(navigator.onLine===false){showToast('Sin conexión: el traslado no se guardó. La lista queda como está, confirmalo cuando vuelva.','err');return;}
+  const t={...traslado,productos:traslado.productos.map(p=>({...p}))},deEste=traslado;
+  const lista=JSON.stringify([t.origenDep,t.origenSec,t.destinoDep,t.destinoSec,t.productos.map(p=>[p.key,p.qty])]);
+  // El stock pudo bajar (una venta, otro aparato) desde que se escaneó: se avisa antes de mover nada.
+  // En un reintento no, porque el intento anterior pudo haberse guardado: eso lo revisa fbGuardarTraslado.
+  const falta=!deEste.intentos&&t.productos.find(p=>p.qty>getStockInDep(t.origenDep,p.key));
+  if(falta){showToast(`Ya no alcanza el stock de ${falta.entry.name}${falta.entry.talle?' ('+falta.entry.talle+')':''}: hay ${getStockInDep(t.origenDep,falta.key)} y en la lista van ${falta.qty}. Sacalo de la lista y volvé a escanearlo.`,'err');return;}
+  const depOrigen=depositos[t.origenDep],depDestino=depositos[t.destinoDep];
+  const on=`${depOrigen?.nombre||''} / ${sectoresDB[t.origenDep]?.[t.origenSec]?.nombre||''}`;
+  const dn=`${depDestino?.nombre||''} / ${sectoresDB[t.destinoDep]?.[t.destinoSec]?.nombre||''}`;
+  const esExterno=t.origenDep!==t.destinoDep,nombre=esExterno?'Traslado entre depósitos':'Traslado interno';
+  if(!confirm(`¿${nombre}: ${t.productos.length} producto(s)
 De: ${on}
 A: ${dn}?`))return;
   const now=new Date();
-  let recortado=false;
-  for(const p of traslado.productos){
-    // Remove from origin depot
-    const origQ=getStockInDep(traslado.origenDep,p.key);
-    const mueve=Math.min(p.qty,origQ); // lo que sale de un lado es exactamente lo que entra en el otro
-    if(mueve<p.qty)recortado=true;
-    if(mueve<=0)continue;
-    const newOrigQ=origQ-mueve;
-    if(!stockDB[traslado.origenDep])stockDB[traslado.origenDep]={};
-    if(newOrigQ===0)delete stockDB[traslado.origenDep][p.key];
-    else stockDB[traslado.origenDep][p.key]=newOrigQ;
-    // Remove sector assignment from origin (solo si no queda ninguno: lo que queda conserva su sector)
-    if(newOrigQ===0&&sectorMapDB[traslado.origenDep])delete sectorMapDB[traslado.origenDep][p.key];
-    // Add to destination depot
-    if(!stockDB[traslado.destinoDep])stockDB[traslado.destinoDep]={};
-    stockDB[traslado.destinoDep][p.key]=(getStockInDep(traslado.destinoDep,p.key))+mueve;
-    // Assign to destination sector
-    if(!sectorMapDB[traslado.destinoDep])sectorMapDB[traslado.destinoDep]={};
-    sectorMapDB[traslado.destinoDep][p.key]=traslado.destinoSec;
-    // Log movement
-    await fbAddMov({
-      fecha:now.toLocaleDateString('es-AR'),
-      hora:now.toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'}),
-      canonicalKey:p.key,nombre:p.entry.name,talle:p.entry.talle||'',
-      sku:p.entry.sku||'',tipo:'traslado',qty:mueve,
-      motivo:esExterno?'Traslado entre depósitos':'Traslado interno',
-      usuario:traslado.responsable,
-      depositoOrigen:depOrigen?.nombre||'',depositoDestino:depDestino?.nombre||'',
-      sectorOrigen:on,sectorDestino:dn,sectorNombre:dn,
-      esExterno
-    });
+  const armarMov=(p,qty)=>({
+    fecha:now.toLocaleDateString('es-AR'),
+    hora:now.toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'}),
+    canonicalKey:p.key,nombre:p.entry.name,talle:p.entry.talle||'',
+    sku:p.entry.sku||'',tipo:'traslado',qty,
+    motivo:nombre,usuario:t.responsable,
+    depositoOrigen:depOrigen?.nombre||'',depositoDestino:depDestino?.nombre||'',
+    sectorOrigen:on,sectorDestino:dn,sectorNombre:dn,
+    esExterno
+  });
+  const previos=(deEste.intentos||[]).filter(x=>x.lista!==lista);
+  const intento=(deEste.intentos||[]).find(x=>x.lista===lista)||{id:`tr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,10)}`,lista};
+  deEste.intentos=[...previos,intento];
+  const pagina=document.getElementById('page-traslados'),btn=document.getElementById('btnConfT'),texto=btn.textContent;
+  trasladoGuardando=true;pagina.inert=true;btn.textContent='⏳ Guardando…';
+  const lento=setTimeout(()=>showToast('⏳ La conexión está lenta: el traslado todavía no se guardó. No cierres la app.','err'),8000);
+  let r;
+  try{r=await fbGuardarTraslado(deEste.intentos.map(x=>x.id),t,armarMov);}
+  catch(e){
+    console.error(e);logError('guardar-traslado',e&&e.message||String(e),{productos:t.productos.length});
+    showToast('⚠️ No se pudo confirmar el traslado. Revisá la conexión y volvé a confirmarlo: no se duplica.','err');
+    return;
+  }finally{clearTimeout(lento);trasladoGuardando=false;pagina.inert=false;btn.textContent=texto;}
+  if(!r.yaEstaba&&!r.movidos.length){ // no se escribió nada
+    delete deEste.intentos;
+    showToast('Ya no queda stock de esos productos en el origen: no se trasladó nada.','err');return;
   }
-  // Save both depots
-  const oldDep=depActivo;
-  await fbSaveStock(traslado.origenDep);
-  await fbSaveStock(traslado.destinoDep);
-  depActivo=oldDep;
   // Si el traslado cambia lo que cuenta para MeLi (por ej. de Soler a Local), se le avisa
-  if(esExterno&&(meliCuentaDep(traslado.origenDep)||meliCuentaDep(traslado.destinoDep))){
-    traslado.productos.forEach(p=>pushStockToMeli(p.key,p.entry));
+  if(esExterno&&(meliCuentaDep(t.origenDep)||meliCuentaDep(t.destinoDep))){
+    (r.yaEstaba?t.productos:r.movidos.map(m=>m.p)).forEach(p=>pushStockToMeli(p.key,p.entry));
   }
   updateHeader();renderStock();
-  if(recortado)showToast('⚠️ El stock bajó mientras se confirmaba: se trasladó solo lo que había. Revisá los movimientos.','err');
-  else showToast(`${esExterno?'Traslado entre depósitos':'Traslado interno'} completado ✅`,'ok');
-  resetTraslado();
+  if(traslado===deEste)resetTraslado();
+  if(r.yaEstaba&&r.yaEstaba!==intento.id)showToast('⚠️ El intento anterior ya se había guardado, con la lista de ese momento. Revisá los movimientos y armá otro traslado con lo que falte.','err');
+  else if(!r.yaEstaba&&r.movidos.reduce((a,m)=>a+m.qty,0)<t.productos.reduce((a,p)=>a+p.qty,0))showToast('⚠️ El stock bajó mientras se confirmaba: se trasladó solo lo que había. Revisá los movimientos.','err');
+  else showToast(`${nombre} completado ✅`,'ok');
 };
 window.resetTraslado=function(){
   traslado={responsable:null,origenDep:null,origenSec:null,destinoDep:null,destinoSec:null,productos:[]};
