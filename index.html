@@ -1665,7 +1665,7 @@ window.toggleTema=function(){
   aplicarTema(t);
 };
 aplicarTema(document.documentElement.getAttribute('data-theme')||'oscuro');
-const APP_BUILD = '2027010204';
+const APP_BUILD = '2027010205';
 // Actualización automática, sin carteles: si hay una versión nueva publicada, la app se recarga sola
 //  · al abrirse o recargarse (antes de que se empiece a usar), y
 //  · al volver a la app después de un rato sin usarla (2 min o más), si no hay nada a medio cargar en una ventana abierta.
@@ -5007,6 +5007,11 @@ async function processTScan(code){
     showToast(`Producto no está en ${secs[traslado.origenSec]?.nombre||'sector origen'}`,'err');return;
   }
   const ex=traslado.productos.find(p=>p.key===key);
+  const hay=getStockInDep(traslado.origenDep,key);
+  if((ex?ex.qty:0)>=hay){ // no se puede trasladar más de lo que hay (si no, el destino sumaría pares que no existen)
+    playBeep(false);vibrateDevice(false);
+    showToast(hay?`Solo hay ${hay} de ${entry.name}${entry.talle?' ('+entry.talle+')':''} en el origen: no se agregó`:`${entry.name} no tiene stock en el origen`,'err');return;
+  }
   if(ex)ex.qty++;else traslado.productos.push({key,entry,qty:1});
   renderTProdList();playBeep(true);vibrateDevice(true);
   showToast(`+1 ${entry.name}${entry.talle?' ('+entry.talle+')':''}`,'ok');
@@ -5060,6 +5065,9 @@ window.setDestino=function(id){
 window.confirmarTraslado=async function(){
   if(!traslado.responsable){showToast('Escaneá el código del responsable','err');return;}
   if(!traslado.origenDep||!traslado.origenSec||!traslado.destinoDep||!traslado.destinoSec||!traslado.productos.length){showToast('Completá todos los pasos','err');return;}
+  // El stock pudo bajar (una venta, otro aparato) desde que se escaneó: se avisa antes de mover nada
+  const falta=traslado.productos.find(p=>p.qty>getStockInDep(traslado.origenDep,p.key));
+  if(falta){showToast(`Ya no alcanza el stock de ${falta.entry.name}${falta.entry.talle?' ('+falta.entry.talle+')':''}: hay ${getStockInDep(traslado.origenDep,falta.key)} y en la lista van ${falta.qty}. Sacalo de la lista y volvé a escanearlo.`,'err');return;}
   const secOrigen=sectoresDB[traslado.origenDep]?.[traslado.origenSec];
   const secDestino=sectoresDB[traslado.destinoDep]?.[traslado.destinoSec];
   const depOrigen=depositos[traslado.origenDep];
@@ -5071,18 +5079,22 @@ window.confirmarTraslado=async function(){
 De: ${on}
 A: ${dn}?`))return;
   const now=new Date();
+  let recortado=false;
   for(const p of traslado.productos){
     // Remove from origin depot
     const origQ=getStockInDep(traslado.origenDep,p.key);
-    const newOrigQ=Math.max(0,origQ-p.qty);
+    const mueve=Math.min(p.qty,origQ); // lo que sale de un lado es exactamente lo que entra en el otro
+    if(mueve<p.qty)recortado=true;
+    if(mueve<=0)continue;
+    const newOrigQ=origQ-mueve;
     if(!stockDB[traslado.origenDep])stockDB[traslado.origenDep]={};
     if(newOrigQ===0)delete stockDB[traslado.origenDep][p.key];
     else stockDB[traslado.origenDep][p.key]=newOrigQ;
-    // Remove sector assignment from origin
-    if(sectorMapDB[traslado.origenDep])delete sectorMapDB[traslado.origenDep][p.key];
+    // Remove sector assignment from origin (solo si no queda ninguno: lo que queda conserva su sector)
+    if(newOrigQ===0&&sectorMapDB[traslado.origenDep])delete sectorMapDB[traslado.origenDep][p.key];
     // Add to destination depot
     if(!stockDB[traslado.destinoDep])stockDB[traslado.destinoDep]={};
-    stockDB[traslado.destinoDep][p.key]=(getStockInDep(traslado.destinoDep,p.key))+p.qty;
+    stockDB[traslado.destinoDep][p.key]=(getStockInDep(traslado.destinoDep,p.key))+mueve;
     // Assign to destination sector
     if(!sectorMapDB[traslado.destinoDep])sectorMapDB[traslado.destinoDep]={};
     sectorMapDB[traslado.destinoDep][p.key]=traslado.destinoSec;
@@ -5091,7 +5103,7 @@ A: ${dn}?`))return;
       fecha:now.toLocaleDateString('es-AR'),
       hora:now.toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'}),
       canonicalKey:p.key,nombre:p.entry.name,talle:p.entry.talle||'',
-      sku:p.entry.sku||'',tipo:'traslado',qty:p.qty,
+      sku:p.entry.sku||'',tipo:'traslado',qty:mueve,
       motivo:esExterno?'Traslado entre depósitos':'Traslado interno',
       usuario:traslado.responsable,
       depositoOrigen:depOrigen?.nombre||'',depositoDestino:depDestino?.nombre||'',
@@ -5109,7 +5121,8 @@ A: ${dn}?`))return;
     traslado.productos.forEach(p=>pushStockToMeli(p.key,p.entry));
   }
   updateHeader();renderStock();
-  showToast(`${esExterno?'Traslado entre depósitos':'Traslado interno'} completado ✅`,'ok');
+  if(recortado)showToast('⚠️ El stock bajó mientras se confirmaba: se trasladó solo lo que había. Revisá los movimientos.','err');
+  else showToast(`${esExterno?'Traslado entre depósitos':'Traslado interno'} completado ✅`,'ok');
   resetTraslado();
 };
 window.resetTraslado=function(){
