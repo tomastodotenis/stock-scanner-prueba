@@ -62,16 +62,60 @@ window.FIREBASE_PRUEBA = {
     document.body.appendChild(b);
   });
 
-  // En prueba, ningún pedido que escriba (POST, PUT…) llega al servidor de Mercado Libre.
-  // Así un stock de prueba nunca se manda a publicaciones reales.
+  // En prueba, al servidor de Mercado Libre (meli-proxy) solo pueden salir estas consultas, pedidas con GET.
+  // Todo lo demás se bloquea: cualquier POST y cualquier otro GET (/stock/push y /completo/reset escriben aunque sean GET).
+  // Así un stock de prueba nunca se manda a publicaciones reales. Una ruta nueva queda bloqueada hasta agregarla acá.
+  const MELI_PERMITIDAS = ['/status', '/stock/consultar', '/fotos/sku', '/items/fotos', '/etiquetas', '/envios/despacho',
+    '/ordenes/pendientes-imprimir', '/preguntas/app', '/preguntas/app/anteriores', '/completo/exportar'];
   if (window.ENTORNO_PRUEBA) {
     const real = window.fetch.bind(window);
     window.fetch = (url, opts) => {
       const u = String(url && url.url || url), m = String((opts && opts.method) || (url && url.method) || 'GET').toUpperCase();
-      if (u.includes('meli-proxy') && m !== 'GET') {
-        return Promise.resolve(new Response(JSON.stringify({ error: 'Bloqueado: estás en el entorno de prueba' }), { status: 403, headers: { 'Content-Type': 'application/json' } }));
+      if (u.toLowerCase().includes('meli-proxy')) {
+        let ruta = '';
+        try { ruta = new URL(u, location.href).pathname; } catch (e) {}
+        if (m !== 'GET' || !MELI_PERMITIDAS.includes(ruta)) { // ruta exacta: /preguntas/app no habilita /preguntas/app/eliminar
+          return Promise.resolve(new Response(JSON.stringify({ error: 'Bloqueado: estás en el entorno de prueba' }), { status: 403, headers: { 'Content-Type': 'application/json' } }));
+        }
       }
       return real(url, opts);
     };
+
+    // Las páginas del meli-proxy que se abren en otra pestaña no pasan por fetch: se bloquean acá, todas.
+    const esMeli = u => { try { return new URL(String(u), location.href).hostname.includes('meli-proxy'); } catch (e) { return false; } };
+    const avisar = () => { try { window.showToast('🧪 Bloqueado en Prueba', 'err'); } catch (e) {} };
+
+    // 1) Los botones que abren una pestaña vacía y recién después le ponen la dirección: avisan sin abrir nada.
+    const taparBotones = () => ['meliAuthStart', 'meliAbrirConSesion'].forEach(f => { if (window[f]) window[f] = async () => avisar(); });
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', taparBotones); else taparBotones();
+
+    // 2) window.open. Una pestaña vacía se abre igual (se usa para imprimir, facturas, publicaciones…), pero si después
+    //    se la quiere llevar al meli-proxy se cierra sin cargar nada.
+    const vigilada = w => {
+      const ir = (u, seguir) => { if (!esMeli(u)) { seguir(); return; } w.close(); avisar(); };
+      const leer = (o, k) => (typeof o[k] === 'function' ? o[k].bind(o) : o[k]);
+      const loc = new Proxy({}, {
+        get: (_, k) => (k === 'assign' || k === 'replace' ? u => ir(u, () => w.location[k](u)) : leer(w.location, k)),
+        set: (_, k, v) => { if (k === 'href') ir(v, () => { w.location.href = v; }); else w.location[k] = v; return true; },
+      });
+      return new Proxy({}, {
+        get: (_, k) => (k === 'location' ? loc : leer(w, k)),
+        set: (_, k, v) => { if (k === 'location') ir(v, () => { w.location = v; }); else w[k] = v; return true; },
+      });
+    };
+    const abrir = window.open.bind(window);
+    window.open = (url, ...resto) => {
+      if (url && esMeli(url)) { avisar(); return { closed: true, close() {}, focus() {}, location: {} }; }
+      const w = abrir(url, ...resto);
+      return w && (!url || url === 'about:blank') ? vigilada(w) : w;
+    };
+
+    // 3) Links, con clic común o con la rueda del mouse.
+    const frenarLink = e => {
+      const a = e.target && e.target.closest && e.target.closest('a[href]');
+      if (a && esMeli(a.href)) { e.preventDefault(); e.stopImmediatePropagation(); avisar(); }
+    };
+    document.addEventListener('click', frenarLink, true);
+    document.addEventListener('auxclick', frenarLink, true);
   }
 })();

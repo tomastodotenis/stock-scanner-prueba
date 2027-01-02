@@ -85,3 +85,104 @@ test('Entorno de prueba: el aviso es una etiqueta chica que se agranda al tocarl
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
+
+test('Entorno de prueba: a Mercado Libre solo salen las consultas permitidas; todo lo demás se bloquea', async () => {
+  const PERMITIDAS = ['/status', '/stock/consultar', '/fotos/sku', '/items/fotos', '/etiquetas', '/envios/despacho',
+    '/ordenes/pendientes-imprimir', '/preguntas/app', '/preguntas/app/anteriores', '/completo/exportar'];
+  const GET_BLOQUEADOS = ['/stock/push', '/completo/reset', '/preguntas/app/eliminar', '/status/otra', '/status/../stock/push', '/ruta-nueva', '/'];
+  const POST_BLOQUEADOS = [...PERMITIDAS, '/stock/push', '/disconnect', '/push/mensaje', '/push/ingreso', '/preguntas/app/responder', '/preguntas/app/eliminar'];
+  const { page, errores, cerrar } = await abrirApp({});
+  try {
+    const salieron = [];
+    await page.route('https://meli-proxy.tomastodotenis.workers.dev/**', r => {
+      salieron.push(r.request().method() + ' ' + new URL(r.request().url()).pathname);
+      return r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"ok":true}' });
+    });
+    await page.evaluate(() => localStorage.setItem('ss_entorno', 'prueba'));
+    await page.addScriptTag({ content: base().replace('window.FIREBASE_PRUEBA = null;', 'window.FIREBASE_PRUEBA = { projectId: "x" };') });
+    const r = await page.evaluate(async ({ permitidas, gets, posts }) => {
+      const pedir = async (rutas, method) => {
+        const out = {};
+        for (const x of rutas) out[x] = (await fetch(MELI_WORKER_URL + x + '?sku=A&qty=7', { method })).status;
+        return out;
+      };
+      const out = { permitidas: await pedir(permitidas, 'GET'), gets: await pedir(gets, 'GET'), posts: await pedir(posts, 'POST') };
+      // El aviso de stock que manda la app con cada movimiento
+      depositos = { dep_a: { nombre: 'Soler' } }; stockDB = { dep_a: { A: 7 } };
+      meliConfig = { syncActiva: true, depositos: null };
+      await pushStockToMeliAhora('A', { sku: 'SKU-A', name: 'Zapatilla A', talle: '42' });
+      return out;
+    }, { permitidas: PERMITIDAS, gets: GET_BLOQUEADOS, posts: POST_BLOQUEADOS });
+    const todas = (rutas, estado) => Object.fromEntries(rutas.map(x => [x, estado]));
+    assert.deepEqual(r.permitidas, todas(PERMITIDAS, 200), 'las consultas pasan');
+    assert.deepEqual(r.gets, todas(GET_BLOQUEADOS, 403), 'cualquier otro GET se bloquea');
+    assert.deepEqual(r.posts, todas(POST_BLOQUEADOS, 403), 'cualquier POST se bloquea, también a una ruta permitida');
+    assert.deepEqual(salieron, PERMITIDAS.map(x => 'GET ' + x), 'del navegador no sale nada más');
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('Entorno de prueba: ninguna pestaña va al meli-proxy (botones, window.open y links) y las demás se abren igual', async () => {
+  const { page, errores, cerrar } = await abrirApp({});
+  try {
+    const aMeli = [], pestanas = [];
+    const pagina = { contentType: 'text/html', body: '<title>ok</title>' };
+    await page.context().route('https://meli-proxy.tomastodotenis.workers.dev/**', r => { aMeli.push(r.request().url()); return r.fulfill(pagina); });
+    await page.context().route('https://ejemplo.test/**', r => r.fulfill(pagina));
+    page.context().on('page', p => pestanas.push(p));
+    await page.evaluate(() => localStorage.setItem('ss_entorno', 'prueba'));
+    await page.addScriptTag({ content: base().replace('window.FIREBASE_PRUEBA = null;', 'window.FIREBASE_PRUEBA = { projectId: "x" };') });
+    await page.evaluate(() => {
+      currentUser = { email: 'a@x', getIdToken: async () => 't' };
+      window.__avisos = []; window.showToast = m => window.__avisos.push(m);
+      window.__link = (href, boton = 0) => {
+        const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.innerHTML = '<b>ver</b>';
+        document.body.appendChild(a);
+        if (boton) a.firstChild.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: boton })); else a.firstChild.click();
+        a.remove();
+      };
+    });
+    const avisos = () => page.evaluate(() => window.__avisos.splice(0));
+    const AVISO_BLOQUEO = '🧪 Bloqueado en Prueba';
+
+    // No se abre nada
+    await page.evaluate(async () => {
+      await meliAuthStart(); await meliAbrirConSesion('/completo/skus');
+      window.open(MELI_WORKER_URL + '/status', '_blank').close();
+      __link(MELI_WORKER_URL + '/completo/skus'); __link(MELI_WORKER_URL + '/completo/skus', 1);
+    });
+    await page.waitForTimeout(300);
+    assert.deepEqual(await avisos(), Array(5).fill(AVISO_BLOQUEO), 'avisa una vez por cada intento');
+    assert.equal(pestanas.length, 0, 'no se abre ninguna pestaña');
+
+    // Una pestaña vacía a la que después se le pone la dirección del meli-proxy: se cierra sin cargarla
+    await page.evaluate(() => {
+      const u = MELI_WORKER_URL + '/auth/start?t=x';
+      window.open('', '_blank').location.href = u;
+      window.open('', '_blank').location = u;
+      window.open('', '_blank').location.assign(u);
+      window.open('about:blank', '_blank').location.replace(u);
+    });
+    await page.waitForTimeout(500);
+    assert.deepEqual(await avisos(), Array(4).fill(AVISO_BLOQUEO));
+    assert.ok(pestanas.every(p => p.isClosed()), 'no queda ninguna abierta');
+    assert.deepEqual(aMeli, [], 'al meli-proxy no le llega nada');
+
+    // Lo que no va al meli-proxy funciona como siempre
+    pestanas.length = 0;
+    const impreso = await page.evaluate(() => {
+      const w = window.open('', '_blank'); w.document.write('<title>impresión</title><p>hola</p>'); w.document.close(); w.focus(); // como al imprimir
+      window.open('', '_blank').location.href = 'https://ejemplo.test/factura'; // como facturas y publicaciones
+      window.open('https://ejemplo.test/directo', '_blank');
+      __link('https://ejemplo.test/link');
+      return { titulo: w.document.title, cerrada: w.closed };
+    });
+    assert.deepEqual(impreso, { titulo: 'impresión', cerrada: false });
+    const esperadas = ['https://ejemplo.test/directo', 'https://ejemplo.test/factura', 'https://ejemplo.test/link'];
+    const abiertas = () => pestanas.filter(p => !p.isClosed()).map(p => p.url()).filter(u => u.startsWith('https:')).sort();
+    for (let i = 0; i < 100 && abiertas().length < esperadas.length; i++) await page.waitForTimeout(50);
+    assert.deepEqual(abiertas(), esperadas);
+    assert.deepEqual(await avisos(), []);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
